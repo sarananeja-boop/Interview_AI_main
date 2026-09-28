@@ -32,7 +32,7 @@ async def generate_story_analysis(headline: str, summary: str, category: str) ->
     user_message = f"Headline: {headline}\nSummary: {summary}\nCategory: {category}\n\nPlease analyze this story for an IIM interview candidate."
     
     try:
-        result = await llm.generate(
+        result = await llm.generate_news(
             system_prompt=system_prompt,
             user_message=user_message,
             schema=StoryAnalysis,
@@ -62,7 +62,7 @@ async def generate_daily_big_picture(headlines: List[dict]) -> dict:
     user_message = "Today's top headlines:\n" + "\n".join(headline_texts)
     
     try:
-        result = await llm.generate(
+        result = await llm.generate_news(
             system_prompt=system_prompt,
             user_message=user_message,
             schema=BigPicture,

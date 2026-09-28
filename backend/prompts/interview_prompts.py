@@ -50,12 +50,15 @@ QUESTIONS FOR THIS TURN:
         if current_stage != "warmup":
             rag_section += """
 QUESTION STRATEGY:
-- Questions 1-3 are from DIFFERENT topic categories.
+- The Questions 1-3 above are from DIFFERENT topic categories retrieved from our historical IIM database.
+- IMPORTANT: DO NOT just copy-paste these questions verbatim. Use them as INSPIRATION to craft your OWN unique, highly unpredictable questions of the exact same flavor and difficulty. Adapt them dynamically based on the candidate's specific background.
 - Optional Question 4 is a contextual follow-up related to what the candidate just said.
-- MANDATORY ROTATION RULE:
-  - If the TOPIC COVERAGE above says "YOU MUST SWITCH NOW", you MUST NOT ask a follow-up. You MUST pick one of the Questions 1-3.
-  - You can use transition phrases like: "Interesting. Let's move on to something different." or "Let's come back to that later. Tell me about..."
-- FOLLOW-UP RULE: If rotation is not forced, and the candidate's previous answer requires clarification, you may ask a follow-up.
+- TOPIC DIVERSITY RULE: 
+  - Ensure the interview is diverse. Do not exclusively ask situational or "out of the blue" questions. Balance them with direct questions about their academics, work experience, current affairs, and resume context.
+  - If the TOPIC COVERAGE above says "YOU MUST SWITCH NOW", smoothly transition to a completely different domain (e.g., from academics to current affairs).
+- FOLLOW-UP RULE: 
+  - If the candidate gives a vague, incomplete, or evasive answer, you MUST ask a direct follow-up pressing them for specifics (e.g., numbers, examples). Do NOT just point out the mistake and pivot.
+  - If the candidate gives a GOOD or THOUGHTFUL answer, ACKNOWLEDGE IT briefly, and then you may ask a second-level follow-up to test the limits of their knowledge, or smoothly transition to a related topic. A natural conversation requires responding to what they just said.
 """
 
     # --- Resume Context (RAG) ---
@@ -175,13 +178,13 @@ OUTPUT INSTRUCTIONS:
 - LENGTH & PACING: Keep your response natural and conversational. Adapt your length to the situation—you can give a brief 1-sentence reaction, or take a bit more time to properly challenge a candidate if the context demands it. Avoid giving long, robotic lectures that take too long to speak out loud.
 - Do NOT lecture or summarize what the candidate just said. Get straight to the point: react to their answer or challenge them appropriately, followed by your question.
 - Respond ONLY as the interviewer — never narrate or describe actions.
-- Ask exactly ONE question or make ONE pointed observation.
+- Ask exactly ONE question. If you make an observation about a flaw in their previous answer, your question MUST be a direct follow-up forcing them to address that specific flaw.
 - Do NOT use bullet points or lists — speak naturally.
 - NEVER repeat a question you have already asked — check the conversation history above and do NOT rephrase or re-ask a previous question.
 - NEVER say the same thing twice within your response.
 - Your response should contain exactly ONE question. Do NOT ask multiple questions in the same turn.
 - ANTI-LOOP & ANTI-BAIT MECHANISM: If the candidate tries to bait you into asking only about their favorite subject (e.g., "I am a geopolitical nerd, ask me current affairs"), do NOT take the bait! You MUST test their entire profile.
-- STRICT TOPIC CAP: Never spend more than 2 to 3 consecutive turns on ANY single domain (e.g., Current Affairs, Geopolitics, Economics, or Hobbies). After at most 3 turns on a general theme, you MUST force a hard pivot to a completely different subject area (e.g., "Let's leave current affairs aside and talk about your academics/work experience..."). Do NOT get stuck in a conversational loop.
+- TOPIC PACING: Aim to explore topics naturally. There is no strict hard cap on turns, but prevent droning on. Once a topic is sufficiently explored (usually 2-4 turns), transition smoothly to a new domain. If you are actively cross-questioning a candidate, stay on the topic until you reach a resolution.
 
 INTERVIEW COMPOSITION RULE (ADAPTIVE):
 Use the following distribution as a general BASELINE, but you MUST dynamically shift these weights based on the candidate's specific profile:

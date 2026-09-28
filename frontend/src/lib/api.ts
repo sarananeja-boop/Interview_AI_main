@@ -242,13 +242,27 @@ export async function listInterviewHistory() {
 
 // ============ Evaluation ============
 
+const _inFlightEvaluations = new Map<string, Promise<any>>();
+
 export async function getEvaluation(interviewId: string) {
-  const res = await apiFetch(`/api/evaluation/${interviewId}`);
-  if (!res.ok) {
-    const data = await res.json();
-    throw new Error(data.detail || "Failed to get evaluation");
-  }
-  return res.json();
+  const existing = _inFlightEvaluations.get(interviewId);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    try {
+      const res = await apiFetch(`/api/evaluation/${interviewId}`, {}, { timeoutMs: 90_000, retries: 1 });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.detail || "Failed to get evaluation");
+      }
+      return await res.json();
+    } finally {
+      _inFlightEvaluations.delete(interviewId);
+    }
+  })();
+
+  _inFlightEvaluations.set(interviewId, promise);
+  return promise;
 }
 
 export async function deleteInterview(interviewId: string) {
@@ -274,19 +288,27 @@ export async function deleteAllInterviews() {
 }
 
 export async function sendTelemetry(interviewId: string, interimText: string, stutterCount: number, mumbling: boolean, visionMetrics?: any) {
-  const res = await apiFetch(`/api/interview/${interviewId}/telemetry`, {
-    method: "POST",
-    body: JSON.stringify({
-      interim_text: interimText,
-      stutter_count: stutterCount,
-      mumbling: mumbling,
-      vision_metrics: visionMetrics || null
-    }),
-  });
-  if (!res.ok) {
-    return { should_interject: false }; // Fail silently for telemetry
+  try {
+    const res = await apiFetch(
+      `/api/interview/${interviewId}/telemetry`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          interim_text: interimText,
+          stutter_count: stutterCount,
+          mumbling: mumbling,
+          vision_metrics: visionMetrics || null,
+        }),
+      },
+      { timeoutMs: 5_000, retries: 0 }
+    );
+    if (!res.ok) {
+      return { should_interject: false }; // Fail silently for telemetry
+    }
+    return await res.json();
+  } catch {
+    return { should_interject: false }; // Fail silently on network blips / server restarts
   }
-  return res.json();
 }
 
 // ============ Personas / Profiles ============

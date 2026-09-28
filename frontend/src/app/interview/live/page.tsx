@@ -302,6 +302,7 @@ function LiveContent() {
   const phoneDetectedRef = useRef<boolean>(false);
   const lastPhoneCheckRef = useRef<number>(0);
   const lastVideoTimeRef = useRef<number>(0);
+  const lastTypingTimeRef = useRef<number>(0);
 
   // ====== DEEPGRAM STT + VISION ======
   const processVideoFrames = useCallback(() => {
@@ -372,8 +373,8 @@ function LiveContent() {
           ? faceVisibleBuf.reduce((a, b) => a + b.head_pitch, 0) / faceLen
           : 0,
         posture_score: hasFaceData
-          ? faceVisibleBuf.reduce((a, b) => a + b.posture_score, 0) / faceLen
-          : buf.reduce((sum, v) => sum + v.posture_score, 0) / len, // fallback to pose-based posture
+          ? faceVisibleBuf.reduce((a, b) => a + Math.max(0, b.posture_score), 0) / faceLen
+          : -1, // Signal to backend that no person/face was in frame
         face_visible: hasFaceData && faceVisibleBuf.length > len / 2,
         movement_stability: hasFaceData
           ? faceVisibleBuf.reduce((a, b) => a + b.movement_stability, 0) / faceLen
@@ -469,17 +470,33 @@ function LiveContent() {
 
   const startSTT = useCallback(async () => {
     if (wsRef.current || browserRecognitionRef.current) return; // Already connected
-    
-    intentionalCloseRef.current = false; // Reset intentional close flag
+
+    intentionalCloseRef.current = false;
+    // Instant UI feedback and stop AI audio immediately when user clicks mic
+    setIsListening(true);
+    setSttError(null);
+    stopAllAudio();
 
     try {
-      // Audio-only stream for STT (webcam is handled separately)
+      // Close any leftover audio context/worklet before creating a new one so we NEVER double-send audio chunks
+      if (processorRef.current) {
+        try { processorRef.current.disconnect(); } catch {}
+        processorRef.current = null;
+      }
+      if (audioContextRef.current) {
+        try { await audioContextRef.current.close(); } catch {}
+        audioContextRef.current = null;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true },
       });
       streamRef.current = stream;
 
-      // Create AudioContext IMMEDIATELY inside the user gesture stack to prevent browser suspension
       const audioContext = new AudioContext({ sampleRate: 16000 });
       audioContextRef.current = audioContext;
 
@@ -489,23 +506,26 @@ function LiveContent() {
       wsRef.current = ws;
 
       ws.onopen = async () => {
+        if (intentionalCloseRef.current || wsRef.current !== ws) {
+          ws.close();
+          return;
+        }
         setSttConnected(true);
         setIsListening(true);
 
-        // Resume AudioContext if suspended (standard browser behavior check)
-        if (audioContext.state === 'suspended') {
+        if (audioContext.state === "suspended") {
           await audioContext.resume();
         }
 
-        // AudioWorklet runs on a SEPARATE THREAD — immune to main thread MediaPipe blocking
         try {
-          await audioContext.audioWorklet.addModule('/audio-processor.js');
+          await audioContext.audioWorklet.addModule("/audio-processor.js");
+          if (intentionalCloseRef.current || wsRef.current !== ws) return;
           const source = audioContext.createMediaStreamSource(stream);
-          const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor');
+          const workletNode = new AudioWorkletNode(audioContext, "pcm-processor");
           processorRef.current = workletNode;
 
           workletNode.port.onmessage = (event) => {
-            if (ws.readyState === WebSocket.OPEN) {
+            if (ws.readyState === WebSocket.OPEN && wsRef.current === ws) {
               ws.send(event.data);
             }
           };
@@ -513,14 +533,13 @@ function LiveContent() {
           source.connect(workletNode);
           workletNode.connect(audioContext.destination);
         } catch (workletErr) {
-          // Fallback to ScriptProcessorNode if AudioWorklet not supported
-          console.warn('AudioWorklet unavailable, falling back to ScriptProcessor:', workletErr);
+          console.warn("AudioWorklet unavailable, falling back to ScriptProcessor:", workletErr);
           const source = audioContext.createMediaStreamSource(stream);
           const processor = audioContext.createScriptProcessor(4096, 1, 1);
           processorRef.current = processor as any;
 
           processor.onaudioprocess = (e) => {
-            if (ws.readyState === WebSocket.OPEN) {
+            if (ws.readyState === WebSocket.OPEN && wsRef.current === ws) {
               const inputData = e.inputBuffer.getChannelData(0);
               const int16 = new Int16Array(inputData.length);
               for (let i = 0; i < inputData.length; i++) {
@@ -539,7 +558,7 @@ function LiveContent() {
       ws.onmessage = (event) => {
         const data = JSON.parse(event.data);
         if (data.type === "transcript") {
-          sttReconnectAttempts.current = 0; // Reset on successful data
+          sttReconnectAttempts.current = 0;
           if (data.is_final) {
             setInput((prev) => {
               const newText = prev + (prev && !prev.endsWith(" ") ? " " : "") + data.transcript;
@@ -549,7 +568,6 @@ function LiveContent() {
             setTranscript("");
           } else {
             setTranscript(data.transcript);
-            // Stutter detection on interim results
             const words = data.transcript.split(/\s+/).filter((w: string) => w.length > 0);
             const fillers = words.filter((w: string) =>
               ["um", "uh", "ah", "like", "basically", "you know"].includes(w.toLowerCase())
@@ -563,67 +581,69 @@ function LiveContent() {
         } else if (data.type === "error") {
           console.warn("Deepgram STT error:", data.message, "— switching to browser speech recognition fallback.");
           stopSTT();
-          setTimeout(() => startBrowserSTT(), 100);
+          setTimeout(() => startBrowserSTT(), 50);
         }
       };
 
       ws.onclose = () => {
         setSttConnected(false);
-        setIsListening(false);
-
         if (!intentionalCloseRef.current && !isCompleteRef.current) {
           console.warn("Deepgram WebSocket closed — switching to browser speech recognition fallback.");
+          wsRef.current = null;
           startBrowserSTT();
+        } else {
+          setIsListening(false);
         }
       };
 
       ws.onerror = () => {
         setSttConnected(false);
-        setIsListening(false);
       };
     } catch (err) {
       console.error("STT error:", err);
+      setIsListening(false);
       setSttError("Could not access microphone. Please type your answers.");
     }
-  }, [interviewId]);
+  }, [interviewId, stopAllAudio, startBrowserSTT]);
 
   const stopSTT = useCallback(() => {
     intentionalCloseRef.current = true;
-    if (processorRef.current) {
-      processorRef.current.disconnect();
-      processorRef.current = null;
-    }
-    if (audioContextRef.current) {
-      audioContextRef.current.close();
-      audioContextRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
+    setIsListening(false);
+    setSttConnected(false);
+    setTranscript("");
+    stutterRef.current = 0;
+    transcriptRef.current = "";
+
     if (wsRef.current) {
-      wsRef.current.close();
+      try { wsRef.current.close(); } catch {}
       wsRef.current = null;
     }
     if (browserRecognitionRef.current) {
       try { browserRecognitionRef.current.stop(); } catch {}
       browserRecognitionRef.current = null;
     }
-    // NOTE: Do NOT stop webcam or vision here — they run independently
-    setIsListening(false);
-    setSttConnected(false);
-    setTranscript("");
-    stutterRef.current = 0;
-    transcriptRef.current = "";
+    if (processorRef.current) {
+      try { processorRef.current.disconnect(); } catch {}
+      processorRef.current = null;
+    }
+    if (audioContextRef.current) {
+      try { audioContextRef.current.close(); } catch {}
+      audioContextRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
   }, []);
 
-  const toggleMic = () => {
-    if (isListening) {
+  const toggleMic = useCallback(() => {
+    if (sending || isCompleteRef.current) return;
+    if (isListening || wsRef.current || browserRecognitionRef.current) {
       stopSTT();
     } else {
       startSTT();
     }
-  };
+  }, [sending, isListening, stopSTT, startSTT]);
 
   // ====== TELEMETRY LOOP ======
   useEffect(() => {
@@ -652,8 +672,8 @@ function LiveContent() {
             ]);
             speak(res.interjection_message);
           }
-        } catch (err) {
-          console.error("Telemetry error", err);
+        } catch {
+          // Ignore non-critical telemetry blips so Next.js dev overlay never pops up
         }
       }
     }, 4000);
@@ -698,7 +718,7 @@ function LiveContent() {
           }
         }
       } catch (err) {
-        console.error(err);
+        console.warn(err);
       }
     }
     init();
@@ -715,7 +735,7 @@ function LiveContent() {
       // Do NOT set isCompleteRef.current = true here, because React StrictMode 
       // unmounts and remounts immediately, which would permanently break audio!
       stopAllAudio();
-      stopSTT();
+      stopSTT(true);
       if (telemetryTimerRef.current) clearInterval(telemetryTimerRef.current);
     };
   }, [stopAllAudio, stopSTT]);
@@ -736,8 +756,8 @@ function LiveContent() {
     stutterRef.current = 0;
     setSending(true);
 
-    // Stop mic while AI processes
-    stopSTT();
+    // Stop mic while AI processes (keep hardware pipeline warm for next turn)
+    stopSTT(false);
 
     setMessages((prev) => [
       ...prev,
@@ -754,7 +774,7 @@ function LiveContent() {
       const visionAgg = aggregateVisionBuffer();
       if (visionAgg) {
         // Fire and forget to record metrics
-        sendTelemetry(interviewId, answer, 0, false, visionAgg).catch(console.error);
+        sendTelemetry(interviewId, answer, 0, false, visionAgg).catch(() => {});
       }
 
       setRespondError(false);
@@ -808,7 +828,7 @@ function LiveContent() {
   const handleEnd = async () => {
     if (!interviewId) return;
     isCompleteRef.current = true; // Prevent any new audio from starting
-    stopSTT();
+    stopSTT(true);
     stopAllAudio(); // Fully stop all audio playback
     
     // Flush remaining vision buffer to ensure metrics are saved
@@ -829,7 +849,49 @@ function LiveContent() {
     }
   };
 
+  // ====== GLOBAL KEYBOARD SHORTCUTS ======
+  const toggleMicRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    toggleMicRef.current = toggleMic;
+  }, [toggleMic]);
 
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (isCompleteRef.current) return;
+      const isCmdOrCtrl = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+
+      // Cmd/Ctrl + M (or Alt + M) -> Toggle Mic Instantly
+      if ((isCmdOrCtrl && !e.shiftKey && key === "m") || (e.altKey && key === "m")) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleMicRef.current();
+        return;
+      }
+
+      // Cmd/Ctrl + W, Cmd/Ctrl + E, or Alt + W -> End Call
+      if ((isCmdOrCtrl && (key === "w" || key === "e")) || (e.altKey && key === "w")) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleEndRef.current();
+        return;
+      }
+
+      // Cmd/Ctrl + D (or Cmd/Ctrl + Shift + M) -> Toggle Speaker Audio
+      if ((isCmdOrCtrl && key === "d") || (isCmdOrCtrl && e.shiftKey && key === "m")) {
+        e.preventDefault();
+        e.stopPropagation();
+        setVoiceEnabled((prev) => {
+          if (prev) stopAllAudio();
+          return !prev;
+        });
+        return;
+      }
+    };
+
+    window.addEventListener("keydown", onGlobalKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onGlobalKeyDown, { capture: true });
+  }, [stopAllAudio]);
 
   const handleSendRef = useRef<() => void>(() => {});
   useEffect(() => {
@@ -1085,28 +1147,45 @@ function LiveContent() {
 
           {/* Minimal Controls */}
           <div className="controls-bar glass-panel layer-shadow">
-            <button className="ctrl-btn-wrap" style={{ background: 'transparent', border: 'none', cursor: 'pointer' }} onClick={toggleMic} disabled={sending || isComplete}>
+            <button
+              className="ctrl-btn-wrap"
+              style={{ background: 'transparent', border: 'none', cursor: 'pointer' }}
+              onClick={toggleMic}
+              disabled={sending || isComplete}
+              title="Toggle Microphone (Cmd/Ctrl + M)"
+            >
               <div className="ctrl-btn" style={{ background: isListening ? 'color-mix(in srgb, var(--primary) 15%, transparent)' : 'var(--surface-container)', borderColor: isListening ? 'color-mix(in srgb, var(--primary) 30%, transparent)' : 'var(--outline-variant)', color: isListening ? 'var(--primary)' : 'var(--on-surface-variant)' }}>
                 <span className="material-symbols-outlined" style={{ fontSize: 20, fontVariationSettings: "'wght' 300" }}>{isListening ? "mic" : "mic_off"}</span>
               </div>
-              <span className="ctrl-label">{isListening ? "Mute" : "Unmute"}</span>
+              <span className="ctrl-label">{isListening ? "Mute" : "Unmute"} <kbd style={{ fontSize: 9, opacity: 0.7, padding: '1px 4px', borderRadius: 4, border: '1px solid var(--outline-variant)' }}>⌘M</kbd></span>
             </button>
             
-            <button className="ctrl-btn-wrap" style={{ background: 'transparent', border: 'none', cursor: 'pointer' }} onClick={handleEnd} disabled={isComplete}>
+            <button
+              className="ctrl-btn-wrap"
+              style={{ background: 'transparent', border: 'none', cursor: 'pointer' }}
+              onClick={handleEnd}
+              disabled={isComplete}
+              title="End Interview Call (Cmd/Ctrl + W or Cmd/Ctrl + E)"
+            >
               <div className="end-btn">
                 <span className="material-symbols-outlined" style={{ fontSize: 30, fontVariationSettings: "'FILL' 1, 'wght' 400" }}>call_end</span>
               </div>
-              <span className="ctrl-label">End</span>
+              <span className="ctrl-label">End <kbd style={{ fontSize: 9, opacity: 0.7, padding: '1px 4px', borderRadius: 4, border: '1px solid var(--outline-variant)' }}>⌘W</kbd></span>
             </button>
             
-            <button className="ctrl-btn-wrap" style={{ background: 'transparent', border: 'none', cursor: 'pointer' }} onClick={() => {
+            <button
+              className="ctrl-btn-wrap"
+              style={{ background: 'transparent', border: 'none', cursor: 'pointer' }}
+              onClick={() => {
                 if (voiceEnabled) stopAllAudio();
                 setVoiceEnabled(!voiceEnabled);
-              }}>
+              }}
+              title="Toggle Speaker Audio (Cmd/Ctrl + D)"
+            >
               <div className="ctrl-btn" style={{ background: voiceEnabled ? 'var(--surface-container)' : 'color-mix(in srgb, var(--error) 15%, transparent)', borderColor: voiceEnabled ? 'var(--outline-variant)' : 'color-mix(in srgb, var(--error) 30%, transparent)', color: voiceEnabled ? 'var(--on-surface-variant)' : 'var(--error)' }}>
                 <span className="material-symbols-outlined" style={{ fontSize: 20, fontVariationSettings: "'wght' 300" }}>{voiceEnabled ? "volume_up" : "volume_off"}</span>
               </div>
-              <span className="ctrl-label">{voiceEnabled ? "Mute" : "Unmute"}</span>
+              <span className="ctrl-label">{voiceEnabled ? "Speaker" : "Muted"} <kbd style={{ fontSize: 9, opacity: 0.7, padding: '1px 4px', borderRadius: 4, border: '1px solid var(--outline-variant)' }}>⌘D</kbd></span>
             </button>
 
             <div className="countdown-display" style={{ color: countdown < 120 ? "var(--error)" : "var(--on-surface-variant)" }}>
@@ -1218,8 +1297,15 @@ function LiveContent() {
                     style={{ background: 'var(--surface-container)', color: 'var(--on-surface)', border: '1px solid var(--outline-variant)' }}
                     placeholder="Type or use mic..."
                     value={input}
-                    onChange={(e) => { setInput(e.target.value); transcriptRef.current = e.target.value; }}
-                    onKeyDown={handleKeyDown}
+                    onChange={(e) => {
+                      lastTypingTimeRef.current = performance.now();
+                      setInput(e.target.value);
+                      transcriptRef.current = e.target.value;
+                    }}
+                    onKeyDown={(e) => {
+                      lastTypingTimeRef.current = performance.now();
+                      handleKeyDown(e);
+                    }}
                     disabled={sending}
                     rows={2}
                   />

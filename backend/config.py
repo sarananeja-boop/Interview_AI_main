@@ -15,15 +15,24 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
     # --- AI Provider ---
-    LLM_PROVIDER: str = "openrouter"
-    LLM_MODEL: str = "openrouter/free"
+    LLM_PROVIDER: str = "groq"
+    LLM_MODEL: str = "qwen/qwen3.8-27b"
     OPENROUTER_API_KEY: str = ""
     OPENROUTER_API_KEY_2: str = ""
+    OPENROUTER_MODEL: str = "meta-llama/llama-3.3-70b-instruct"
+    OPENROUTER_EVAL_MODEL: str = "qwen/qwen3-235b-a22b-2507"
     GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_API_KEY_2: str = ""
+    GROQ_API_KEY_3: str = ""
+    GROQ_MODEL: str = "qwen/qwen3.8-27b"
+    GROQ_EVAL_MODEL: str = "openai/gpt-oss-120b"
+    GEMINI_API_KEY: str = ""
+    GEMINI_EVAL_MODEL: str = "gemini-3.5-flash-lite"  # Cost-effective high-depth model for evaluation backup
 
     # --- Deepgram STT (server-side only) ---
     DEEPGRAM_API_KEY: str = ""
+    GOOGLE_TTS_CREDENTIALS_PATH: str = str(PROJECT_ROOT / "backend" / "google-tts.json")
+    TTS_PROVIDER: str = "deepgram"
 
     # --- Interview Duration ---
     INTERVIEW_MAX_SECONDS: int = 1200     # 20 minutes hard limit

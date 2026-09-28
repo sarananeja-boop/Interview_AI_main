@@ -1,12 +1,48 @@
 # Ignore temporary processing files
 .tmp/
 
-# Ignore environment variables
+# Ignore all environment variable and secret files
 .env
+.env.*
+**/.env
+**/.env.*
 
-# Ignore Google OAuth credentials
+# Ignore Google & Cloud credentials
 credentials.json
 token.json
+google-tts.json
+**/google-tts.json
+*.pem
+*.key
 
-.env
+# Ignore local databases & user interview data (privacy protection)
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Ignore runtime logs & local token telemetry
+*.log
+backend/token_usage.csv
+backend/token_usage.jsonl
+backend/run_output.txt
+backend/sim_output.txt
+.DS_Store
+
+# Ignore personal interview PDFs, pitch decks, and local scratch scripts
+*.pdf
+*.pptx
+Interview1
+stitch_screens/
+animated_logos.html
+static_interview_logos*.html
+generate_*.py
+insert_screenshot.py
+smart_crop.py
+scratch_ocr_test.py
+query.py
+test_*.py
+backend/test*.py
+execution/cost_interview_sim.py
+
 

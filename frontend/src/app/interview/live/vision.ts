@@ -290,7 +290,7 @@ export function extractVisionMetrics(videoElement: HTMLVideoElement, timestamp: 
 
   // Pose/Shoulder tracking
   let shoulder_alignment = 1.0;
-  let pose_posture_score = posture_score; // fallback to face Y
+  let pose_posture_score = faceVisible ? posture_score : -1; // -1 if no face unless real shoulders are visible
   
   if (poseLandmarker) {
     try {
@@ -299,7 +299,13 @@ export function extractVisionMetrics(videoElement: HTMLVideoElement, timestamp: 
         const pose = poseResults.landmarks[0];
         const leftShoulder = pose[11];
         const rightShoulder = pose[12];
-        if (leftShoulder && rightShoulder) {
+        const shouldersVisible =
+          leftShoulder &&
+          rightShoulder &&
+          (leftShoulder.visibility ?? 0) > 0.5 &&
+          (rightShoulder.visibility ?? 0) > 0.5;
+
+        if (shouldersVisible) {
           // Alignment based on Y difference
           const yDiff = Math.abs(leftShoulder.y - rightShoulder.y);
           shoulder_alignment = Math.max(0, 1.0 - (yDiff * 5));
@@ -362,7 +368,7 @@ export function extractVisionMetrics(videoElement: HTMLVideoElement, timestamp: 
     eye_contact_score: Math.max(0, eye_contact_score),
     head_yaw,
     head_pitch,
-    posture_score: Math.max(0, pose_posture_score),
+    posture_score: pose_posture_score >= 0 ? Math.max(0, pose_posture_score) : -1,
     face_visible: faceVisible,
     movement_stability: Math.max(0, movement_stability),
     looking_down,

@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+_INTERVIEW_KEYWORDS_CACHE: dict[str, set[str]] = {}
+
 DEEPGRAM_WS_URL = "wss://api.deepgram.com/v1/listen"
 DEEPGRAM_PARAMS = {
     "model": "nova-2",
@@ -89,58 +91,55 @@ async def stt_stream(ws: WebSocket):
     for kw in common_boosts:
         unique_keywords.add(kw)
         
-    # 2. Add LIGHT dynamic boosts from profile — IMPORTANT: keep weights LOW
-    #    to prevent Deepgram from hallucinating profile words when unsure.
-    #    Previously weights were 1.5x which caused "AND" → "Aneja" and
-    #    "it" → "itmtb" because Deepgram preferred boosted profile tokens.
+    # 2. Add LIGHT dynamic boosts from profile — cached per interview_id for 0ms reconnect
     interview_id = ws.query_params.get("interview_id")
     if interview_id:
-        try:
-            from db import async_session
-            from db.tables import Interview, Profile
-            from sqlalchemy import select
-            
-            async with async_session() as db:
-                result = await db.execute(
-                    select(Interview).where(Interview.id == interview_id, Interview.user_id == user_id)
-                )
-                interview = result.scalar_one_or_none()
-                if not interview:
-                    await ws.send_json({"type": "error", "message": "Interview not found or unauthorized"})
-                    await ws.close(code=1008)
-                    return
-                    
-                if interview:
-                    profile_result = await db.execute(
-                        select(Profile).where(Profile.id == interview.profile_id)
+        if interview_id in _INTERVIEW_KEYWORDS_CACHE:
+            unique_keywords.update(_INTERVIEW_KEYWORDS_CACHE[interview_id])
+        else:
+            try:
+                from db import async_session
+                from db.tables import Interview, Profile
+                from sqlalchemy import select
+                
+                extracted_kws: set[str] = set()
+                async with async_session() as db:
+                    result = await db.execute(
+                        select(Interview).where(Interview.id == interview_id, Interview.user_id == user_id)
                     )
-                    profile = profile_result.scalar_one_or_none()
-                    if profile and profile.parsed_profile:
-                        profile_data = profile.parsed_profile
+                    interview = result.scalar_one_or_none()
+                    if not interview:
+                        await ws.send_json({"type": "error", "message": "Interview not found or unauthorized"})
+                        await ws.close(code=1008)
+                        return
                         
-                        # Boost candidate FULL name only (not individual parts)
-                        # Using low weight to avoid hallucination
-                        name = profile_data.get("name")
-                        if name and len(name) > 4:
-                            unique_keywords.add(f"{name.strip()}:1.2")
-                        
-                        # Boost company names ONLY if they are long enough
-                        # to not conflict with common English words
-                        experience = profile_data.get("work_experience", [])
-                        for exp in experience:
-                            company = exp.get("company")
-                            if company and len(company) > 5:
-                                # Use full company name, not individual words
-                                unique_keywords.add(f"{company.strip()}:1.2")
-                                    
-                        # Boost institution names (full name only)
-                        education = profile_data.get("education", [])
-                        for edu in education:
-                            inst = edu.get("institution")
-                            if inst and len(inst) > 5:
-                                unique_keywords.add(f"{inst.strip()}:1.1")
-        except Exception as e:
-            logger.error(f"Failed to fetch profile keywords for STT: {e}")
+                    if interview:
+                        profile_result = await db.execute(
+                            select(Profile).where(Profile.id == interview.profile_id)
+                        )
+                        profile = profile_result.scalar_one_or_none()
+                        if profile and profile.parsed_profile:
+                            profile_data = profile.parsed_profile
+                            
+                            name = profile_data.get("name")
+                            if name and len(name) > 4:
+                                extracted_kws.add(f"{name.strip()}:1.2")
+                            
+                            experience = profile_data.get("work_experience", [])
+                            for exp in experience:
+                                company = exp.get("company")
+                                if company and len(company) > 5:
+                                    extracted_kws.add(f"{company.strip()}:1.2")
+                                        
+                            education = profile_data.get("education", [])
+                            for edu in education:
+                                inst = edu.get("institution")
+                                if inst and len(inst) > 5:
+                                    extracted_kws.add(f"{inst.strip()}:1.1")
+                _INTERVIEW_KEYWORDS_CACHE[interview_id] = extracted_kws
+                unique_keywords.update(extracted_kws)
+            except Exception as e:
+                logger.error(f"Failed to fetch profile keywords for STT: {e}")
             
     # Add keywords to parameters
     for kw in unique_keywords:
