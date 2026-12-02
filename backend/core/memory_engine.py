@@ -192,16 +192,24 @@ class InterviewMemory:
         history = self.vision_history
         total = len(history)
         
-        # Filter out -1 values (face tracking unavailable) for face-dependent metrics
+        # Filter out -1 values (tracking unavailable) for dependent metrics
         valid_eye = [m.get("eye_contact_score", 0) for m in history if m.get("eye_contact_score", 0) >= 0]
         valid_posture = [m.get("posture_score", 0) for m in history if m.get("posture_score", 0) >= 0]
         valid_stability = [m.get("movement_stability", 0) for m in history if m.get("movement_stability", 0) >= 0]
+        valid_shoulder = [m.get("shoulder_alignment", 0) for m in history if m.get("shoulder_alignment", 0) >= 0]
         
         avg_eye_contact = sum(valid_eye) / len(valid_eye) if valid_eye else 0.0
         avg_posture = sum(valid_posture) / len(valid_posture) if valid_posture else 0.0
         avg_stability = sum(valid_stability) / len(valid_stability) if valid_stability else 0.0
+        avg_shoulder_alignment = sum(valid_shoulder) / len(valid_shoulder) if valid_shoulder else -1.0
         face_visible_pct = sum(m.get("face_in_frame_pct", 1) for m in history) / total
-        avg_shoulder_alignment = sum(m.get("shoulder_alignment", 1.0) for m in history) / total
+        avg_reclined_pct = sum(m.get("reclined_pct", 0) for m in history) / total
+        avg_shoulders_visible_pct = sum(m.get("shoulders_visible_pct", 0) for m in history) / total
+        
+        # Session-level recline cap: If candidate spent over 30% of the session reclined / lying down,
+        # cap the overall posture score at 0.35 max.
+        if avg_reclined_pct > 0.3:
+            avg_posture = min(avg_posture, 0.35)
         
         # Count explicit looking down events while speaking
         looking_down_count = sum(1 for m in history if m.get("looking_down_while_speaking", False))
@@ -218,6 +226,8 @@ class InterviewMemory:
             "looking_down_count": looking_down_count,
             "total_telemetry_windows": total,
             "shoulder_alignment": avg_shoulder_alignment,
+            "shoulders_visible_pct": avg_shoulders_visible_pct,
+            "reclined_pct": avg_reclined_pct,
             "phone_violation": phone_violation,
             "inappropriate_gesture": inappropriate_gesture,
             "multiple_people_detected": multiple_people_detected

@@ -120,34 +120,44 @@ def classify_profile(profile: dict) -> list[str]:
 
     # --- Work experience classification ---
     work = parsed.get("work_experience", [])
-    if work and len(work) > 0:
+    try:
+        from core.profile_engine import build_candidate_status
+        cand_status = build_candidate_status(parsed)
+        status_val = cand_status.get("status", "unknown")
+        fulltime_roles = cand_status.get("fulltime_roles", [])
+    except Exception:
+        status_val = "unknown"
+        fulltime_roles = work
+
+    if status_val == "experienced":
         types.append("experienced")
 
-        # Count total years roughly
-        total_companies = len(work)
+        # Count total companies only on verified full-time post-graduate roles
+        total_companies = len(fulltime_roles)
         if total_companies >= 3:
             types.append("job_hopper")
 
-        # Check for leadership roles
+        # Check for leadership roles in full-time experience
         leadership_keywords = ["lead", "manager", "head", "director", "vp", "founder", "co-founder",
                                 "team lead", "senior", "principal"]
-        for w in work:
+        for w in fulltime_roles:
             if isinstance(w, dict):
                 role = str(w.get("role", "")).lower()
                 if any(kw in role for kw in leadership_keywords):
                     types.append("leadership")
                     break
 
-        # Check for tech roles
+        # Check for tech roles in full-time experience
         tech_roles = ["developer", "engineer", "programmer", "data scientist", "analyst",
                       "devops", "architect", "sde", "swe"]
-        for w in work:
+        for w in fulltime_roles:
             if isinstance(w, dict):
                 role = str(w.get("role", "")).lower()
                 if any(kw in role for kw in tech_roles):
                     types.append("tech")
                     break
     else:
+        # College students, fresh graduates, freshers with gaps are all freshers
         types.append("fresher")
 
     # --- Skills-based classification ---

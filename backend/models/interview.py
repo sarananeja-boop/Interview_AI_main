@@ -51,12 +51,15 @@ class VisionMetrics(BaseModel):
     eye_contact_score: float = Field(ge=-1, le=1, default=1.0)  # -1 = face tracking unavailable
     head_yaw: float = 0.0
     head_pitch: float = 0.0
-    posture_score: float = Field(ge=-1, le=1, default=1.0)  # -1 = face tracking unavailable
+    head_roll: float = 0.0
+    posture_score: float = Field(ge=-1, le=1, default=-1.0)  # -1 = posture tracking unavailable
     face_visible: bool = True
     movement_stability: float = Field(ge=-1, le=1, default=1.0)  # -1 = face tracking unavailable
     looking_down_while_speaking: bool = False
     face_in_frame_pct: float = Field(ge=0, le=1, default=1.0)
-    shoulder_alignment: float = Field(ge=0, le=1, default=1.0)
+    shoulder_alignment: float = Field(ge=-1, le=1, default=-1.0)  # -1 = shoulders not visible
+    shoulders_visible_pct: float = Field(ge=0, le=1, default=0.0)
+    reclined_pct: float = Field(ge=0, le=1, default=0.0)
     phone_violation: bool = False
     inappropriate_gesture: bool = False
     multiple_people_detected: bool = False

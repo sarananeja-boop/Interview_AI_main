@@ -4,7 +4,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from pydantic import BaseModel
-from core.current_affairs_engine import get_relevant_headlines, _ensure_cache_loaded, update_headline_analysis
+from core.current_affairs_engine import (
+    get_relevant_headlines,
+    _ensure_cache_loaded,
+    update_headline_analysis,
+    fetch_and_cache_news,
+)
 from core.news_analysis_engine import generate_story_analysis
 from api.auth import get_current_user
 from db.database import get_db
@@ -22,7 +27,7 @@ async def get_daily_news(
 ):
     """
     Fetch relevant daily news based on selected categories and optional state.
-    Also returns the daily big picture synthesis and personalized priority topics.
+    Also returns the daily big picture synthesis, personalized priority topics, and cache timestamp.
     """
     interest_list = [c.strip() for c in categories.split(",")] if categories else []
     
@@ -37,9 +42,6 @@ async def get_daily_news(
         # Use existing interests categories filed by candidates
         priority_topics = profile.parsed_profile.get("interests", [])
         
-        # If no explicit categories were passed, we can optionally use the profile interests
-        # as the default filters, but we'll let the frontend decide that logic.
-        
     headlines = get_relevant_headlines(interests=interest_list, state=state, n=n)
     
     cache = _ensure_cache_loaded()
@@ -51,8 +53,24 @@ async def get_daily_news(
     return {
         "headlines": headlines,
         "big_picture": big_picture,
-        "priority_topics": priority_topics
+        "priority_topics": priority_topics,
+        "fetched_at": cache.get("fetched_at")
     }
+
+@router.post("/refresh")
+async def refresh_daily_news(
+    user: User = Depends(get_current_user),
+):
+    """
+    Force a live refresh of news from RSS feeds and regenerate daily synthesis.
+    """
+    cache_data = await fetch_and_cache_news()
+    return {
+        "success": True,
+        "fetched_at": cache_data.get("fetched_at"),
+        "total_headlines": len(cache_data.get("headlines", []))
+    }
+
 
 class AnalyzeRequest(BaseModel):
     title: str

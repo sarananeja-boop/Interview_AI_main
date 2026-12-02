@@ -8,6 +8,8 @@ Handles:
 """
 
 import logging
+import re
+from datetime import datetime
 from pathlib import Path
 
 from core.llm_provider import llm
@@ -225,6 +227,301 @@ def classify_candidate_type(parsed_profile: dict) -> dict:
         }
 
 
+# ──────────────────────────────────────────────────────────────
+# Comprehensive Candidate Status & Timeline Gap Detection
+# ──────────────────────────────────────────────────────────────
+
+_MONTH_MAP = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+
+def _parse_date_range(text: str) -> tuple[datetime | None, datetime | None]:
+    """Parse start and end datetimes from date string or duration text."""
+    if not text:
+        return None, None
+    text = text.lower().strip()
+    now = datetime.now()
+
+    # Shared year: e.g. 'june - july 2023' or 'jun-jul 2023'
+    m_shared = re.search(r"([a-z]{3,9})\s*[-–—/]\s*([a-z]{3,9})\s+(\d{4})", text)
+    if m_shared:
+        m1_str, m2_str, y_str = m_shared.group(1)[:3], m_shared.group(2)[:3], m_shared.group(3)
+        if m1_str in _MONTH_MAP and m2_str in _MONTH_MAP:
+            y = int(y_str)
+            return datetime(y, _MONTH_MAP[m1_str], 1), datetime(y, _MONTH_MAP[m2_str], 28)
+
+    # Full month-year range: e.g. 'mar 2026 - may 2026' or 'jun 2026 - present'
+    m_full = re.search(
+        r"([a-z]{3,9})\.?\s*(\d{4})\s*[-–—/]\s*(present|current|ongoing|now|[a-z]{3,9}\.?\s*\d{4})",
+        text,
+    )
+    if m_full:
+        m1_str, y1_str, end_part = m_full.group(1)[:3], m_full.group(2), m_full.group(3)
+        start_dt = datetime(int(y1_str), _MONTH_MAP.get(m1_str, 1), 1) if m1_str in _MONTH_MAP else None
+        if any(w in end_part for w in ["present", "current", "ongoing", "now"]):
+            return start_dt, now
+        m_end = re.search(r"([a-z]{3,9})\.?\s*(\d{4})", end_part)
+        if m_end:
+            m2_str, y2_str = m_end.group(1)[:3], m_end.group(2)
+            end_dt = datetime(int(y2_str), _MONTH_MAP.get(m2_str, 1), 28) if m2_str in _MONTH_MAP else None
+            return start_dt, end_dt
+
+    # Year range: '2024-27' or '2023-2025' or '2024 - present'
+    m_yr = re.search(r"(\d{4})\s*[-–—/]\s*(present|current|ongoing|now|\d{2,4})", text)
+    if m_yr:
+        y1 = int(m_yr.group(1))
+        end_str = m_yr.group(2)
+        if any(w in end_str for w in ["present", "current", "ongoing", "now"]):
+            return datetime(y1, 1, 1), now
+        if len(end_str) == 2:
+            y2 = int(str(y1)[:2] + end_str)
+        else:
+            y2 = int(end_str)
+        # College academic years end around June
+        return datetime(y1, 1, 1), datetime(y2, 6, 30)
+
+    # Single year: '2025'
+    m_single = re.search(r"\b(19\d{2}|20\d{2})\b", text)
+    if m_single:
+        y = int(m_single.group(1))
+        return datetime(y, 1, 1), datetime(y, 6, 30)
+
+    return None, None
+
+
+def _is_school_entry(degree: str, institution: str) -> tuple[bool, str]:
+    """Check if an education entry corresponds to school (10th/12th)."""
+    text = f"{degree} {institution}".lower()
+    if any(k in text for k in ["class xii", "class 12", "12th", "hsc", "senior secondary", "intermediate"]):
+        return True, "12th"
+    if any(k in text for k in ["class x", "class 10", "10th", "ssc", "matriculation", "high school", "secondary school"]):
+        return True, "10th"
+    return False, ""
+
+
+def build_candidate_status(profile: dict) -> dict:
+    """
+    Deterministic candidate background profiler.
+
+    Determines:
+    - Status: "student" | "fresh_graduate" | "fresher_with_gap" | "experienced" | "unknown"
+    - Highest degree details, ongoing status, and graduation timeline
+    - Correct partition of roles into student_roles (internships) vs fulltime_roles
+    - Timeline gaps: drop year (pre-UG), post-graduation gap, between-job gaps
+    """
+    parsed = profile.get("parsed_profile", profile)
+    education = parsed.get("education", [])
+    raw_work = parsed.get("work_experience", [])
+    raw_internships = parsed.get("internships", [])
+    now = datetime.now()
+
+    # 1. Parse Education
+    college_entries = []
+    xii_year = None
+    x_year = None
+
+    for edu in education:
+        if not isinstance(edu, dict):
+            continue
+        degree = str(edu.get("degree", "")).strip()
+        inst = str(edu.get("institution", "")).strip()
+        year_str = str(edu.get("year", "")).strip()
+        is_sch, sch_type = _is_school_entry(degree, inst)
+        s_dt, e_dt = _parse_date_range(year_str)
+
+        if is_sch:
+            if sch_type == "12th" and e_dt:
+                xii_year = e_dt.year
+            elif sch_type == "10th" and e_dt:
+                x_year = e_dt.year
+        else:
+            college_entries.append({
+                "entry": edu,
+                "degree": degree,
+                "institution": inst,
+                "field": edu.get("field", ""),
+                "score": edu.get("score", ""),
+                "year_str": year_str,
+                "start_dt": s_dt,
+                "end_dt": e_dt,
+            })
+
+    highest_degree = None
+    grad_end_dt = None
+    grad_start_dt = None
+    is_ongoing = False
+
+    if college_entries:
+        dated_college = [c for c in college_entries if c["end_dt"]]
+        if dated_college:
+            highest_degree = max(dated_college, key=lambda c: c["end_dt"])
+        else:
+            highest_degree = college_entries[0]
+
+        grad_end_dt = highest_degree.get("end_dt")
+        grad_start_dt = highest_degree.get("start_dt")
+        y_text = highest_degree.get("year_str", "").lower()
+
+        if grad_end_dt and grad_end_dt > now:
+            is_ongoing = True
+        elif any(w in y_text for w in ["pursuing", "present", "ongoing", "expected"]):
+            is_ongoing = True
+
+    # 2. Partition all candidate experience into student vs fulltime
+    all_raw_roles = []
+    for w in raw_work:
+        if isinstance(w, dict):
+            item = dict(w)
+            item["_origin"] = "work_experience"
+            all_raw_roles.append(item)
+    for i in raw_internships:
+        if isinstance(i, dict):
+            item = dict(i)
+            item["_origin"] = "internships"
+            all_raw_roles.append(item)
+
+    student_roles = []
+    fulltime_roles = []
+    professional_months = 0.0
+
+    for role_item in all_raw_roles:
+        role = str(role_item.get("role", "")).strip()
+        comp = str(role_item.get("company", "")).strip()
+        dur = str(role_item.get("duration", "")).strip()
+        s_dt, e_dt = _parse_date_range(dur)
+        months = _parse_duration_months(dur)
+        all_text = f"{role} {comp}".lower()
+
+        # Check if role occurred while studying in college
+        is_during_college = False
+        if is_ongoing:
+            is_during_college = True
+        elif grad_end_dt and e_dt and e_dt <= grad_end_dt:
+            is_during_college = True
+        elif grad_end_dt and s_dt and s_dt <= grad_end_dt:
+            is_during_college = True
+
+        is_intern_signal = (
+            role_item["_origin"] == "internships"
+            or _is_intern_title(role)
+            or any(kw in all_text for kw in _INTERN_KEYWORDS)
+            or (months > 0 and months < 6 and is_during_college)
+            or is_during_college
+        )
+
+        role_summary = {
+            "role": role or "Intern",
+            "company": comp,
+            "duration": dur,
+            "months": months,
+            "start_dt": s_dt,
+            "end_dt": e_dt,
+        }
+
+        if is_intern_signal or is_during_college:
+            student_roles.append(role_summary)
+        else:
+            if months >= 6 or any(kw in role.lower() for kw in _PROFESSIONAL_KEYWORDS):
+                fulltime_roles.append(role_summary)
+                professional_months += months if months > 0 else 6.0
+            else:
+                student_roles.append(role_summary)
+
+    # 3. Detect Timeline Gaps (>= 6 months)
+    gaps = []
+
+    # a) Pre-graduation drop year (12th to college start)
+    if xii_year and grad_start_dt:
+        diff_years = grad_start_dt.year - xii_year
+        if diff_years >= 2:
+            gap_months = diff_years * 12
+            gaps.append({
+                "type": "pre_graduation_drop",
+                "from": f"Class XII ({xii_year})",
+                "to": f"College Start ({grad_start_dt.year})",
+                "months": gap_months,
+                "description": f"{diff_years}-year academic gap between Class XII ({xii_year}) and Undergrad admission ({grad_start_dt.year})",
+            })
+
+    # b) Post-graduation career gap
+    if not is_ongoing and grad_end_dt:
+        if fulltime_roles:
+            first_job_start = min([r["start_dt"] for r in fulltime_roles if r["start_dt"]], default=None)
+            if first_job_start and first_job_start > grad_end_dt:
+                diff_mo = (first_job_start.year - grad_end_dt.year) * 12 + (first_job_start.month - grad_end_dt.month)
+                if diff_mo >= 6:
+                    gaps.append({
+                        "type": "post_graduation",
+                        "from": f"Graduation ({grad_end_dt.strftime('%b %Y')})",
+                        "to": f"First Job ({first_job_start.strftime('%b %Y')})",
+                        "months": diff_mo,
+                        "description": f"{diff_mo}-month gap between graduation ({grad_end_dt.strftime('%b %Y')}) and first job",
+                    })
+        else:
+            diff_mo = (now.year - grad_end_dt.year) * 12 + (now.month - grad_end_dt.month)
+            if diff_mo >= 6:
+                gaps.append({
+                    "type": "post_graduation",
+                    "from": f"Graduation ({grad_end_dt.strftime('%b %Y')})",
+                    "to": f"Present ({now.strftime('%b %Y')})",
+                    "months": diff_mo,
+                    "description": f"{diff_mo}-month career gap since graduation ({grad_end_dt.strftime('%b %Y')}) with no full-time employment",
+                })
+
+    # c) Between-jobs gap
+    if len(fulltime_roles) >= 2:
+        sorted_roles = sorted([r for r in fulltime_roles if r["start_dt"] and r["end_dt"]], key=lambda r: r["start_dt"])
+        for idx in range(len(sorted_roles) - 1):
+            end_prev = sorted_roles[idx]["end_dt"]
+            start_next = sorted_roles[idx + 1]["start_dt"]
+            if start_next > end_prev:
+                diff_mo = (start_next.year - end_prev.year) * 12 + (start_next.month - end_prev.month)
+                if diff_mo >= 6:
+                    gaps.append({
+                        "type": "between_jobs",
+                        "from": f"{sorted_roles[idx]['company']} ({end_prev.strftime('%b %Y')})",
+                        "to": f"{sorted_roles[idx + 1]['company']} ({start_next.strftime('%b %Y')})",
+                        "months": diff_mo,
+                        "description": f"{diff_mo}-month employment gap between {sorted_roles[idx]['company']} and {sorted_roles[idx + 1]['company']}",
+                    })
+
+    # 4. Status Decision
+    if is_ongoing:
+        status = "student"
+    elif professional_months >= 6 and len(fulltime_roles) > 0:
+        status = "experienced"
+    elif grad_end_dt:
+        months_since_grad = (now.year - grad_end_dt.year) * 12 + (now.month - grad_end_dt.month)
+        if months_since_grad >= 6 and not fulltime_roles:
+            status = "fresher_with_gap"
+        else:
+            status = "fresh_graduate"
+    else:
+        status = "unknown"
+
+    deg_label = ""
+    if highest_degree:
+        deg_label = f"{highest_degree['degree']} in {highest_degree.get('field', '')} from {highest_degree['institution']}"
+        if highest_degree.get("year_str"):
+            deg_label += f" ({highest_degree['year_str']})"
+
+    return {
+        "status": status,
+        "highest_degree": deg_label,
+        "graduation": {
+            "end_year": grad_end_dt.year if grad_end_dt else None,
+            "start_year": grad_start_dt.year if grad_start_dt else None,
+            "ongoing": is_ongoing,
+        },
+        "fulltime_roles": fulltime_roles,
+        "student_roles": student_roles,
+        "professional_months": professional_months,
+        "gaps": gaps,
+    }
+
+
 async def extract_text_from_file(file_path: str) -> str:
     """Extract text from PDF or DOCX files. Uses OCR fallback for image-only PDFs."""
     path = Path(file_path)
@@ -312,7 +609,7 @@ Extract ALL relevant information from the candidate's resume into the structured
 EXTRACTION RULES:
 - Extract EVERY education entry — 10th, 12th, graduation, post-graduation. Include degree, field of study, institution name, year of passing, and score (CGPA or percentage). Do NOT leave institution or field empty if it's mentioned anywhere in the resume.
 - Extract full-time work experience ONLY under "work_experience". Include company, role, duration, responsibilities, and achievements.
-- Extract internships SEPARATELY under "internships" — NOT under work_experience. Internships are short-term (typically < 6 months), student-level work placements. Do not confuse them with full-time jobs.
+- Extract internships SEPARATELY under "internships" — NOT under work_experience. Internships are student-level work placements or ANY roles held while the candidate was still enrolled in college/undergrad (even if titled "Corporate Finance", "Analyst", "R&D", etc. and regardless of duration). Full-time work experience is ONLY post-graduation full-time employment.
 - Extract skills, certifications, hobbies, extracurriculars, and achievements
 - If CAT score is mentioned, extract it. If NOT mentioned, leave it as empty string — do NOT flag its absence.
 - If career goals or MBA motivation is stated, extract it. If NOT mentioned, leave as empty string.
@@ -338,12 +635,18 @@ async def analyze_profile(parsed_profile: dict) -> dict:
     """
     import json
 
-    system_prompt = """You are a senior IIM interview panel preparation system.
+    status_info = build_candidate_status(parsed_profile)
+    status_type = status_info.get("status", "unknown")
+    prof_months = status_info.get("professional_months", 0.0)
+
+    system_prompt = f"""You are a senior IIM interview panel preparation system.
 
 Given a candidate's parsed profile, generate a comprehensive intelligence report.
 
 CRITICAL RULES — READ BEFORE ANALYZING:
-1. FRESHER vs EXPERIENCED: If "work_experience" is EMPTY or contains ZERO entries, the candidate is a FRESHER. Internships do NOT count as work experience. Do NOT flag "lack of work experience" as a weakness for a fresher — that's expected.
+1. FRESHER vs EXPERIENCED: Candidate background is verified as '{status_type.upper()}'.
+   - If 'student', 'fresh_graduate', or 'fresher_with_gap': The candidate is a fresher / college student. Any short-term roles or internships completed during college are student learning experiences, NOT full-time corporate employment. Do NOT criticize a student/fresher for 'lack of full-time work experience' or accuse them of pausing a career.
+   - If 'experienced': The candidate has ~{prof_months:.0f} months of verified full-time professional experience.
 2. DO NOT flag the absence of CAT score, target IIM list, or admission test scores as a weakness. These are NEVER included in resumes. That's not how resumes work.
 3. DO NOT flag the absence of career goals unless the candidate explicitly wrote vague or contradictory goals. If the field is simply empty, ignore it — resumes often don't include career goal statements.
 4. Every pressure point MUST reference something the candidate ACTUALLY wrote. Do not invent hypothetical gaps. If the resume says they interned somewhere, probe that internship. If their CGPA is low, probe that. But don't say "unexplained future work entry" when it's clearly an internship.
@@ -372,9 +675,17 @@ EXAMPLES OF BAD PRESSURE POINTS (DO NOT generate these):
 Be ruthless but FAIR. Only probe what's actually there.
 """
 
+    status_summary = {
+        "candidate_status": status_type,
+        "highest_degree": status_info.get("highest_degree", ""),
+        "fulltime_experience_months": prof_months,
+        "student_roles_count": len(status_info.get("student_roles", [])),
+        "detected_gaps": [g.get("description", "") for g in status_info.get("gaps", [])],
+    }
+
     result = await llm.generate(
         system_prompt=system_prompt,
-        user_message=f"Analyze this candidate profile:\n\n{json.dumps(parsed_profile, indent=2)}",
+        user_message=f"Candidate Background Analysis:\n{json.dumps(status_summary, indent=2)}\n\nParsed Profile:\n{json.dumps(parsed_profile, indent=2)}",
         schema=ProfileIntelligence,
         temperature=0.3,
     )

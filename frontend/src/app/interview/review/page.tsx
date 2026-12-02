@@ -310,8 +310,17 @@ function ReviewContent() {
                   </div>
                   <div className="metric-box">
                     <p className="metric-label">Posture Stability</p>
-                    <p className="metric-value">{Math.round((behavioralMetrics.posture_score || 0) * 100)}%</p>
+                    <p className="metric-value">
+                      {behavioralMetrics.posture_score !== undefined && behavioralMetrics.posture_score >= 0
+                        ? `${Math.round(behavioralMetrics.posture_score * 100)}%`
+                        : "N/A"}
+                    </p>
                     <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>Upright positioning and body language confidence.</p>
+                    {behavioralMetrics.reclined_pct !== undefined && behavioralMetrics.reclined_pct > 0.1 && (
+                      <span style={{ marginTop: "0.4rem", display: "inline-block", fontSize: "0.75rem", padding: "0.2rem 0.5rem", borderRadius: "6px", background: "rgba(239, 68, 68, 0.15)", color: "#ef4444", fontWeight: 500 }}>
+                        Reclined {Math.round(behavioralMetrics.reclined_pct * 100)}% of session
+                      </span>
+                    )}
                   </div>
                   <div className="metric-box">
                     <p className="metric-label">Looking Down</p>

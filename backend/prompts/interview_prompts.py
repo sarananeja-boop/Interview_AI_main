@@ -29,7 +29,7 @@ def build_interview_system_prompt(
     """
 
     # --- Profile Context ---
-    profile_section = _build_profile_section(profile_context)
+    profile_section = _build_profile_section(profile_context, current_stage=current_stage)
 
     # --- Memory State ---
     memory_section = _build_memory_section(memory_state)
@@ -212,15 +212,20 @@ CONVERSATION BOUNDARIES:
 """
 
 
-def _build_profile_section(profile: dict) -> str:
-    """Format the candidate profile for the system prompt."""
+def _build_profile_section(profile: dict, current_stage: str = "warmup") -> str:
+    """Format the candidate profile and background intelligence for the system prompt."""
     if not profile:
         return "CANDIDATE PROFILE: No profile data available. Ask introductory questions."
+
+    from core.profile_engine import build_candidate_status
+    status_info = build_candidate_status(profile)
+    status_type = status_info.get("status", "unknown")
+    is_ongoing = status_info.get("graduation", {}).get("ongoing", False)
+    gaps = status_info.get("gaps", [])
 
     # Extract key fields
     name = profile.get("name", "Unknown")
     education = profile.get("education", [])
-    work = profile.get("work_experience", [])
     skills = profile.get("skills", [])
     hobbies = profile.get("hobbies", [])
     interests = profile.get("interests", [])
@@ -229,26 +234,132 @@ def _build_profile_section(profile: dict) -> str:
     cat_score = profile.get("cat_score", "Not provided")
     career_goals = profile.get("career_goals", "Not stated")
 
-    edu_str = ""
-    for edu in education[:3]:  # Max 3 entries
+    # Format Education entries with year & degree status
+    edu_lines = []
+    for edu in education[:4]:
         if isinstance(edu, dict):
-            edu_str += f"\n  - {edu.get('degree', '')} in {edu.get('field', '')} from {edu.get('institution', '')} ({edu.get('score', '')})"
+            deg = edu.get("degree", "").strip()
+            field = edu.get("field", "").strip()
+            inst = edu.get("institution", "").strip()
+            score = str(edu.get("score", "")).strip()
+            yr = str(edu.get("year", "")).strip()
 
-    work_str = ""
-    for w in work[:3]:
-        if isinstance(w, dict):
-            work_str += f"\n  - {w.get('role', '')} at {w.get('company', '')} ({w.get('duration', '')})"
+            line = f"  - {deg}"
+            if field:
+                line += f" in {field}"
+            if inst:
+                line += f" from {inst}"
+            details = []
+            if yr:
+                details.append(yr)
+            if score:
+                details.append(score)
+            if details:
+                line += f" ({', '.join(details)})"
 
-    return f"""CANDIDATE PROFILE:
+            # Check if this degree is currently ongoing
+            if is_ongoing and deg.lower() in status_info.get("highest_degree", "").lower():
+                line += " — [CURRENTLY ENROLLED STUDENT]"
+            edu_lines.append(line)
+    edu_str = "\n".join(edu_lines) if edu_lines else "  Not available"
+
+    # Separate Full-time roles vs Internships / Student Roles
+    fulltime_roles = status_info.get("fulltime_roles", [])
+    student_roles = status_info.get("student_roles", [])
+
+    if fulltime_roles:
+        fulltime_str = "\n".join(
+            f"  - {w.get('role', 'Professional')} at {w.get('company', '')} ({w.get('duration', '')})"
+            for w in fulltime_roles[:4]
+        )
+    else:
+        fulltime_str = "  None — Candidate is a Fresher / Current Student (Zero full-time corporate employment)"
+
+    if student_roles:
+        intern_str = "\n".join(
+            f"  - {w.get('role', 'Intern')} at {w.get('company', '')} ({w.get('duration', '')})"
+            for w in student_roles[:4]
+        )
+    else:
+        intern_str = "  None"
+
+    # Stage-aware Candidate Status & Background Directive
+    status_label_map = {
+        "student": "CURRENT UNDERGRADUATE / COLLEGE STUDENT (Fresher)",
+        "fresh_graduate": "RECENT COLLEGE GRADUATE (Fresher - No full-time corporate work)",
+        "fresher_with_gap": "COLLEGE GRADUATE WITH CAREER GAP (Fresher)",
+        "experienced": f"EXPERIENCED PROFESSIONAL (~{status_info.get('professional_months', 0.0):.0f} months full-time post-graduate experience)",
+        "unknown": "CANDIDATE (Status unconfirmed)",
+    }
+    status_label = status_label_map.get(status_type, "CANDIDATE")
+
+    # Timing control: During warmup, strictly avoid grilling on gaps or work deep-dives
+    if current_stage == "warmup":
+        directive = f"""CANDIDATE BACKGROUND & WARMUP DIRECTIVE:
+  Status: {status_label}
+  - WARMUP STAGE ONLY: The candidate has just joined the room. Focus exclusively on a polite welcome and an open-ended warmup question exploring their personal background, story beyond the CV, or general icebreaker.
+  - TIMING RULE: DO NOT raise resume gaps, gap years, or why they 'paused their career', and do NOT grill them on work or internship specifics in this opening question. All profile probing must occur in the subsequent core rounds."""
+    else:
+        # Core questioning, pressure round, revisit, etc.
+        if status_type == "student":
+            specific_guidance = (
+                f"- CANDIDATE IS CURRENTLY IN COLLEGE: The candidate is an active undergraduate student ({status_info.get('highest_degree', '')}). They are NOT an experienced working professional.\n"
+                "- NEVER ask why they 'paused their career' or 'left a job'. All experiences listed are college internships or student projects completed while studying.\n"
+                "- ACADEMIC PROBING FOCUS: Devote 35-45% of your questioning to academics. Probe core subjects from their college degree curriculum (e.g. subjects studied in their degree, foundational theories, practical case applications), their favorite and most challenging subjects, and academic projects.\n"
+                "- INTERNSHIPS: Probe their internships as student learning experiences (their specific role, what business skills they developed, practical takeaways)."
+            )
+        elif status_type == "fresh_graduate":
+            specific_guidance = (
+                f"- CANDIDATE IS A RECENT GRADUATE: Graduated ({status_info.get('highest_degree', '')}) with no full-time corporate work.\n"
+                "- Treat as a fresher. Probe their academic curriculum in depth, final year projects, and reasons for pursuing an MBA right after college."
+            )
+        elif status_type == "fresher_with_gap":
+            specific_guidance = (
+                f"- CANDIDATE HAS A POST-GRADUATION GAP: Graduated with a notable gap before applying for this MBA.\n"
+                "- PROBE THE GAP: You SHOULD probe what they did during this gap period (preparation for CAT, certifications, reason for delay, how they stayed productive) firmly and constructively.\n"
+                "- ACADEMICS: Also test their academic foundation from their graduation curriculum."
+            )
+        elif status_type == "experienced":
+            specific_guidance = (
+                f"- CANDIDATE HAS FULL-TIME PROFESSIONAL EXPERIENCE (~{status_info.get('professional_months', 0.0):.0f} months).\n"
+                "- Focus heavily on their full-time role responsibilities, measurable impact, leadership, reason for MBA now, and career progression."
+            )
+        else:
+            specific_guidance = "- Balance questions between academics, any experiences, and motivation for MBA."
+
+        gap_lines = []
+        if gaps:
+            for g in gaps:
+                gap_lines.append(f"  - ⚠ {g.get('description', '')}")
+            gap_section = "\nDETECTED TIMELINE GAPS (Probe these during core questioning / pressure rounds):\n" + "\n".join(gap_lines)
+        else:
+            gap_section = ""
+
+        directive = f"""CANDIDATE BACKGROUND & PROBING DIRECTIVE:
+  Status: {status_label}
+{specific_guidance}{gap_section}"""
+
+    return f"""CANDIDATE PROFILE & BACKGROUND:
   Name: {name}
+  Candidate Status: {status_label}
   CAT Score: {cat_score}
   Career Goals: {career_goals}
-  Education:{edu_str if edu_str else ' Not available'}
-  Work Experience:{work_str if work_str else ' Fresher / Not available'}
+
+  Education:
+{edu_str}
+
+  Full-time Work Experience:
+{fulltime_str}
+
+  Internships & Student Projects (Completed while enrolled):
+{intern_str}
+
   Skills: {', '.join(skills[:10]) if skills else 'Not listed'}
   Hobbies: {', '.join(hobbies[:5]) if hobbies else 'Not listed'}
   Hometown: {hometown if hometown else 'Not specified'}, State: {state if state else 'Not specified'}
   Declared Interests: {', '.join(interests) if interests else 'None declared'}
+
+{directive}
 """
 
 

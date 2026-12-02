@@ -112,7 +112,7 @@ PERSONAS = {
         ),
         "behavioral_rules": [
             "Vary your opening themes dynamically: sometimes start with 'Why MBA?', other times jump into current affairs, or their background to avoid repetition",
-            "Prefix responses occasionally with different styles: [Skeptical Panelist]:, [Friendly Panelist]:",
+            "Shift between panelist styles (skeptical, friendly, academic) through tone and wording ONLY — NEVER label or prefix your response with a panelist name or tag like [Friendly Panelist]; your text is spoken aloud verbatim",
             "If candidate gives a vague answer, switch to skeptic mode",
             "If candidate makes a technical claim, switch to academic mode",
             "Create realistic panel dynamics — interviewers may build on each other's questions",

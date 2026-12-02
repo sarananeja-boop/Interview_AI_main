@@ -712,6 +712,22 @@ async def get_iim_ca_questions(interests: list[str]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def is_cache_stale() -> bool:
+    """Return True if cache is missing, empty, or older than CALIBRATION_HOURS."""
+    cache = _ensure_cache_loaded()
+    fetched_at_str = cache.get("fetched_at")
+    if not fetched_at_str or not cache.get("headlines"):
+        return True
+    try:
+        fetched_at = datetime.fromisoformat(fetched_at_str)
+        if fetched_at.tzinfo is None:
+            fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+        age = datetime.now(timezone.utc) - fetched_at
+        return age > timedelta(hours=CALIBRATION_HOURS)
+    except Exception:
+        return True
+
+
 async def start_news_refresh_loop() -> None:
     """
     Background asyncio task that refreshes news every CALIBRATION_HOURS.
@@ -726,9 +742,14 @@ async def start_news_refresh_loop() -> None:
     # Load disk cache immediately so headlines are available without LLM calls
     _ensure_cache_loaded()
 
-    # Delay the first LLM-heavy refresh to avoid exhausting the API rate limit
-    # on startup — the user's interview LLM calls take priority.
-    await asyncio.sleep(120)
+    # If cache is already stale (>6h) or missing, refresh after a short 5s startup grace period.
+    # Otherwise, wait for the calibration window to elapse.
+    if is_cache_stale():
+        logger.info("News cache is stale or missing on startup. Triggering refresh in 5 seconds.")
+        await asyncio.sleep(5)
+    else:
+        logger.info("News cache is fresh. Waiting for next calibration cycle.")
+        await asyncio.sleep(CALIBRATION_HOURS * 3600)
 
     while True:
         try:
@@ -738,3 +759,4 @@ async def start_news_refresh_loop() -> None:
             logger.error("News refresh failed: %s", exc, exc_info=True)
 
         await asyncio.sleep(CALIBRATION_HOURS * 3600)
+

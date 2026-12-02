@@ -5,7 +5,7 @@ import Logo from "@/app/components/Logo";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ensureAuth, logout, getDailyNews } from "@/lib/api";
+import { ensureAuth, logout, getDailyNews, refreshDailyNews } from "@/lib/api";
 import StoryDetailModal from "@/components/news/StoryDetailModal";
 import QuizModal from "@/components/news/QuizModal";
 
@@ -36,7 +36,9 @@ export default function NewsPage() {
   const [headlines, setHeadlines] = useState<Headline[]>([]);
   const [bigPicture, setBigPicture] = useState<any>(null);
   const [priorityTopics, setPriorityTopics] = useState<string[]>([]);
+  const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   
@@ -52,12 +54,27 @@ export default function NewsPage() {
       setHeadlines(data.headlines || []);
       setBigPicture(data.big_picture || null);
       setPriorityTopics(data.priority_topics || []);
+      if (data.fetched_at) setFetchedAt(data.fetched_at);
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
     }
   };
+
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await refreshDailyNews();
+      await fetchNews(selectedCategories);
+    } catch (err) {
+      console.error("News refresh failed:", err);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
 
   useEffect(() => {
     async function init() {
@@ -130,9 +147,27 @@ export default function NewsPage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">Daily Interview Brief</h1>
-            <p className="page-subtitle">Your AI-curated intelligence for IIM interview preparation.</p>
+            <p className="page-subtitle">
+              Your AI-curated intelligence for IIM interview preparation.
+              {fetchedAt && (
+                <span className="last-updated-badge">
+                  • Updated {new Date(fetchedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} at {new Date(fetchedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                </span>
+              )}
+            </p>
           </div>
-          <div className="header-actions" style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+          <div className="header-actions" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+            <button 
+              className={`refresh-btn ${isRefreshing ? "refreshing" : ""}`}
+              onClick={handleRefresh}
+              disabled={isRefreshing}
+              title="Refresh latest news headlines"
+            >
+              <span className={`material-symbols-outlined ${isRefreshing ? "spin-animation" : ""}`} style={{ fontSize: 18 }}>
+                refresh
+              </span>
+              <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
+            </button>
             <div className="header-stat">
               <span className="stat-number">{mustKnowStories.length}</span>
               <span className="stat-label">Must Know</span>
@@ -353,7 +388,7 @@ export default function NewsPage() {
       </main>
 
       {/* ── Modals ── */}
-      {isSettingsOpen && <SettingsModal onClose={() => setIsSettingsOpen(false)} />}
+      {isSettingsOpen && <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />}
       {activeStoryDetail && <StoryDetailModal story={activeStoryDetail} onClose={() => setActiveStoryDetail(null)} />}
       {activeQuizStory && <QuizModal story={activeQuizStory} onClose={() => setActiveQuizStory(null)} />}
 
@@ -573,6 +608,51 @@ export default function NewsPage() {
           color: var(--on-surface);
           transform: translateY(-2px);
           box-shadow: var(--shadow-md);
+        }
+
+        .last-updated-badge {
+          margin-left: 0.5rem;
+          color: var(--outline);
+          font-size: 0.85rem;
+          font-weight: 500;
+        }
+
+        .refresh-btn {
+          display: flex;
+          align-items: center;
+          gap: 0.45rem;
+          background: var(--surface-variant);
+          border: 1px solid var(--border-subtle);
+          color: var(--on-surface-variant);
+          padding: 0.6rem 1.1rem;
+          border-radius: 12px;
+          font-size: 0.85rem;
+          font-weight: 600;
+          cursor: pointer;
+          transition: all 0.2s ease;
+          box-shadow: var(--shadow-sm);
+        }
+
+        .refresh-btn:hover:not(:disabled) {
+          background: var(--surface);
+          border-color: var(--primary);
+          color: var(--primary);
+          transform: translateY(-1px);
+          box-shadow: var(--shadow-md);
+        }
+
+        .refresh-btn:disabled {
+          opacity: 0.7;
+          cursor: not-allowed;
+        }
+
+        @keyframes spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+
+        .spin-animation {
+          animation: spin 0.8s linear infinite;
         }
 
         /* ── Mode Bar ── */

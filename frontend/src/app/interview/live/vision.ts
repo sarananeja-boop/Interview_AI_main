@@ -1,4 +1,5 @@
 import { FaceLandmarker, PoseLandmarker, HandLandmarker, FilesetResolver, ObjectDetector } from "@mediapipe/tasks-vision";
+import { computePostureFrame } from "./posture";
 
 // Globally intercept console.error/console.warn to block MediaPipe WASM internal logs from triggering Next.js error overlays in development
 if (typeof window !== "undefined") {
@@ -72,6 +73,7 @@ export async function initFaceLandmarker() {
           delegate: "CPU",
         },
         outputFaceBlendshapes: true,
+        outputFacialTransformationMatrixes: true,
         runningMode: "VIDEO",
         numFaces: 4,
       });
@@ -154,6 +156,9 @@ export interface VisionMetricsSnapshot {
   shoulder_alignment: number;
   inappropriate_gesture: boolean;
   multiple_people_detected: boolean;
+  head_roll: number;
+  reclined: boolean;
+  shoulders_visible: boolean;
 }
 
 export function resetVisionSession() {
@@ -262,10 +267,6 @@ export function extractVisionMetrics(videoElement: HTMLVideoElement, timestamp: 
       }
     }
     
-    // Posture (Y position of face in frame)
-    // Assume optimal posture puts face in upper middle
-    posture_score = 1.0 - Math.min(1, Math.abs(nose.y - 0.4) * 2);
-
     // Movement Stability
     movement_stability = 1.0;
     if (lastBboxCenter) {
@@ -289,38 +290,25 @@ export function extractVisionMetrics(videoElement: HTMLVideoElement, timestamp: 
   }
 
   // Pose/Shoulder tracking
-  let shoulder_alignment = 1.0;
-  let pose_posture_score = faceVisible ? posture_score : -1; // -1 if no face unless real shoulders are visible
-  
+  let poseLandmarks: any = null;
   if (poseLandmarker) {
     try {
       const poseResults = poseLandmarker.detectForVideo(videoElement, timestamp);
       if (poseResults && poseResults.landmarks && poseResults.landmarks.length > 0) {
-        const pose = poseResults.landmarks[0];
-        const leftShoulder = pose[11];
-        const rightShoulder = pose[12];
-        const shouldersVisible =
-          leftShoulder &&
-          rightShoulder &&
-          (leftShoulder.visibility ?? 0) > 0.5 &&
-          (rightShoulder.visibility ?? 0) > 0.5;
-
-        if (shouldersVisible) {
-          // Alignment based on Y difference
-          const yDiff = Math.abs(leftShoulder.y - rightShoulder.y);
-          shoulder_alignment = Math.max(0, 1.0 - (yDiff * 5));
-          
-          // Real posture score based on shoulder alignment and vertical position
-          const shoulderAvgY = (leftShoulder.y + rightShoulder.y) / 2;
-          pose_posture_score = Math.max(0, 1.0 - Math.min(1, Math.abs(shoulderAvgY - 0.7) * 2));
-          // average the alignment and vertical position
-          pose_posture_score = (pose_posture_score + shoulder_alignment) / 2;
-        }
+        poseLandmarks = poseResults.landmarks[0];
       }
     } catch (e) {
       console.warn("Pose detection error:", e);
     }
   }
+
+  // Pure geometric posture evaluation (handles reclining, lying down in bed, and shoulder tracking)
+  const faceMatrix = results?.facialTransformationMatrixes?.[0] || null;
+  const postureData = computePostureFrame(
+    faceVisible && results?.faceLandmarks ? results.faceLandmarks[0] : null,
+    poseLandmarks,
+    faceMatrix
+  );
 
   // Hand tracking / Gesture logic
   let inappropriate_gesture = false;
@@ -368,13 +356,16 @@ export function extractVisionMetrics(videoElement: HTMLVideoElement, timestamp: 
     eye_contact_score: Math.max(0, eye_contact_score),
     head_yaw,
     head_pitch,
-    posture_score: pose_posture_score >= 0 ? Math.max(0, pose_posture_score) : -1,
+    posture_score: postureData.posture_score,
     face_visible: faceVisible,
     movement_stability: Math.max(0, movement_stability),
     looking_down,
-    shoulder_alignment: Math.max(0, shoulder_alignment),
+    shoulder_alignment: postureData.shoulder_alignment,
     inappropriate_gesture,
     multiple_people_detected,
+    head_roll: postureData.head_roll,
+    reclined: postureData.reclined,
+    shoulders_visible: postureData.shoulders_visible,
   };
 }
 

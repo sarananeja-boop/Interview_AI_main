@@ -27,7 +27,7 @@ def _detect_broken_webcam(behavioral_metrics: dict | None) -> bool:
     """
     Detect if webcam face tracking failed (bug, not reality).
     
-    Pattern: face-based metrics are all 0.0 but shoulder_alignment
+    Pattern: face-based metrics are all 0.0 or negative but shoulder_alignment
     (from PoseLandmarker, which is independent) has valid data.
     This means the webcam IS working but FaceLandmarker isn't detecting faces.
     """
@@ -35,12 +35,12 @@ def _detect_broken_webcam(behavioral_metrics: dict | None) -> bool:
         return False
     
     face_metrics_zero = (
-        behavioral_metrics.get("eye_contact_score", 0) == 0 and
-        behavioral_metrics.get("posture_score", 0) == 0 and
-        behavioral_metrics.get("movement_stability", 0) == 0 and
+        behavioral_metrics.get("eye_contact_score", 0) <= 0 and
+        behavioral_metrics.get("posture_score", 0) <= 0 and
+        behavioral_metrics.get("movement_stability", 0) <= 0 and
         behavioral_metrics.get("face_visible_pct", 0) == 0
     )
-    shoulder_works = behavioral_metrics.get("shoulder_alignment", 0) > 0.3
+    shoulder_works = behavioral_metrics.get("shoulder_alignment", -1) > 0.3
     has_telemetry = behavioral_metrics.get("total_telemetry_windows", 0) > 5
     
     return face_metrics_zero and (shoulder_works or has_telemetry)
@@ -288,7 +288,9 @@ CRITICAL RULES:
     if behavioral_metrics and not webcam_broken:
         # Valid webcam data — include it
         avg_eye = behavioral_metrics.get("eye_contact_score", 0) * 100
-        avg_posture = behavioral_metrics.get("shoulder_alignment", behavioral_metrics.get("posture_score", 0)) * 100
+        avg_posture = behavioral_metrics.get("posture_score", 0) * 100
+        reclined_pct = behavioral_metrics.get("reclined_pct", 0) * 100
+        shoulders_vis = behavioral_metrics.get("shoulders_visible_pct", 0) * 100
         avg_stability = behavioral_metrics.get("movement_stability", 0) * 100
         face_left = behavioral_metrics.get("total_telemetry_windows", 1) * (1 - behavioral_metrics.get("face_visible_pct", 1))
         looking_down_count = behavioral_metrics.get("looking_down_count", 0)
@@ -297,7 +299,9 @@ CRITICAL RULES:
         behavioral_context = f"""
 BEHAVIORAL OBSERVATIONS (from webcam analysis — use to COMPLEMENT your scoring, not as standalone):
 - Average Eye Contact: {avg_eye:.1f}% (poor eye contact suggests low confidence or evasion)
-- Real Posture Score (Shoulder Alignment): {avg_posture:.1f}% (low means slouching or uneven shoulders)
+- Posture Stability: {avg_posture:.1f}% (low means slouching, improper framing, or reclining)
+- Reclined / Lying Down: {reclined_pct:.1f}% of session
+- Shoulders In Frame: {shoulders_vis:.1f}% of session
 - Face Stability: {avg_stability:.1f}% (low means high fidgeting or nervousness)
 - Face Left Frame: ~{int(face_left)} times (could indicate checking notes)
 - Looking Down While Speaking: {looking_down_count} times
@@ -306,9 +310,10 @@ BEHAVIORAL OBSERVATIONS (from webcam analysis — use to COMPLEMENT your scoring
 INTEGRATION RULES:
 - Poor eye contact + weak verbal answers -> lower "confidence" and "composure" scores
 - High fidgeting alone does NOT lower scores unless paired with verbal hesitation.
-{f'- CRITICAL VIOLATION: A cell phone was detected in the webcam frame. You MUST reduce marks in the behavioral analysis section (e.g., composure, confidence, professionalism). Include a short note telling them they were found using their phone and that this could result in disqualification in a real interview.' if behavioral_metrics.get("phone_violation") else ''}
-{f'- CRITICAL VIOLATION: An inappropriate gesture (middle finger) was detected in the webcam frame. You MUST heavily penalize professionalism, composure, and confidence, scoring them below 3. Mention this inappropriate behavior explicitly in the evaluation.' if behavioral_metrics.get("inappropriate_gesture") else ''}
-{f'- CRITICAL VIOLATION: Multiple people were detected in the webcam frame. This suggests the candidate may have had assistance during the interview. You MUST penalize composure, authenticity, and professionalism.' if multiple_people_detected else ''}
+{'- RECLINE / POSTURE NOTICE: The candidate was observed lying down or heavily reclined for over 30% of the session. You must moderately reduce their "leadership_presence" and "composure" scores, and explicitly include constructive feedback in the evaluation noting that executive and MBA interviews require an alert, seated posture.' if reclined_pct > 30 else ''}
+{f'- CRITICAL VIOLATION: A cell phone was detected in the webcam frame. You MUST reduce marks in the behavioral analysis dimensions (e.g., composure, confidence, leadership_presence, authenticity). Include a short note telling them they were found using their phone and that this could result in disqualification in a real interview.' if behavioral_metrics.get("phone_violation") else ''}
+{f'- CRITICAL VIOLATION: An inappropriate gesture (middle finger) was detected in the webcam frame. You MUST heavily penalize leadership_presence, composure, and confidence, scoring them below 3. Mention this inappropriate behavior explicitly in the evaluation.' if behavioral_metrics.get("inappropriate_gesture") else ''}
+{f'- CRITICAL VIOLATION: Multiple people were detected in the webcam frame. This suggests the candidate may have had assistance during the interview. You MUST penalize composure, authenticity, and leadership_presence.' if multiple_people_detected else ''}
 """
     elif webcam_broken:
         # Webcam face tracking was broken — don't let 0% metrics poison the evaluation

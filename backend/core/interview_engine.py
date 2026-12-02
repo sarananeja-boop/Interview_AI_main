@@ -27,6 +27,25 @@ from core.current_affairs_engine import fetch_and_cache_news, get_relevant_headl
 
 logger = logging.getLogger(__name__)
 
+import re
+
+# Matches speaker labels like "[Friendly Panelist]:", "{friendly panelist}", "**[Academic Panelist]:**"
+# anywhere in the text, plus a bare "Interviewer:" / "Panelist:" label at the start of a line.
+_BRACKET_TAG_RE = re.compile(
+    r'\**[ \t]*[\[{][^\]}\n]{0,40}?(?:panelist|interviewer)[^\]}\n]{0,20}[\]}][ \t]*[:\-–—]?[ \t]*\**[ \t]*[:\-–—]?[ \t]*',
+    re.IGNORECASE,
+)
+_LINE_LABEL_RE = re.compile(r'^[ \t]*\**(?:interviewer|panelist)\**[ \t]*:\**[ \t]*', re.IGNORECASE | re.MULTILINE)
+
+
+def _strip_speaker_tags(text: str) -> str:
+    """Remove persona/speaker labels so they are never shown or spoken by TTS."""
+    text = _BRACKET_TAG_RE.sub(' ', text)
+    text = _LINE_LABEL_RE.sub('', text)
+    text = re.sub(r'[ \t]{2,}', ' ', text)
+    return re.sub(r'[ \t]*\n[ \t]*', '\n', text).strip()
+
+
 
 class InterviewEngine:
     """Orchestrates the full interview flow."""
@@ -118,6 +137,7 @@ class InterviewEngine:
         import re
         if re.search(r'\[TERMINATE[_A-Z]*\]', opening_message):
             opening_message = re.sub(r'\[TERMINATE[_A-Z]*\]', '', opening_message).strip()
+        opening_message = _strip_speaker_tags(opening_message)
 
         # Record the interviewer's opening
         memory.add_turn("interviewer", opening_message)
@@ -283,6 +303,7 @@ class InterviewEngine:
             is_abuse_termination = True
             interviewer_response = re.sub(r'\[TERMINATE[_A-Z]*\]', '', interviewer_response).strip()
             memory.current_stage = "completed"
+        interviewer_response = _strip_speaker_tags(interviewer_response)
 
         # Record interviewer response
         memory.add_turn("interviewer", interviewer_response)

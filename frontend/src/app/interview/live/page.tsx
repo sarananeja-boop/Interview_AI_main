@@ -355,12 +355,11 @@ function LiveContent() {
       const len = buf.length;
       const faceVisibleBuf = buf.filter(b => b.face_visible);
       const hasFaceData = faceVisibleBuf.length > 0;
-
-      // When face detection fails (faceVisibleBuf is empty), use neutral defaults
-      // instead of dividing empty arrays by 1 which produces misleading 0.0 values.
-      // PoseLandmarker-based metrics (shoulder_alignment, posture_score from pose)
-      // still work independently and should be reported accurately.
       const faceLen = hasFaceData ? faceVisibleBuf.length : 1;
+
+      // Filter frames with valid posture data (>= 0)
+      const validPostureBuf = buf.filter(b => b.posture_score >= 0);
+      const validShoulderBuf = buf.filter(b => b.shoulder_alignment >= 0);
 
       visionAgg = {
         eye_contact_score: hasFaceData
@@ -372,16 +371,23 @@ function LiveContent() {
         head_pitch: hasFaceData
           ? faceVisibleBuf.reduce((a, b) => a + b.head_pitch, 0) / faceLen
           : 0,
-        posture_score: hasFaceData
-          ? faceVisibleBuf.reduce((a, b) => a + Math.max(0, b.posture_score), 0) / faceLen
-          : -1, // Signal to backend that no person/face was in frame
+        head_roll: hasFaceData
+          ? faceVisibleBuf.reduce((a, b) => a + (b.head_roll || 0), 0) / faceLen
+          : 0,
+        posture_score: validPostureBuf.length > 0
+          ? validPostureBuf.reduce((a, b) => a + b.posture_score, 0) / validPostureBuf.length
+          : -1, // Signal to backend that no person/posture was in frame
         face_visible: hasFaceData && faceVisibleBuf.length > len / 2,
         movement_stability: hasFaceData
           ? faceVisibleBuf.reduce((a, b) => a + b.movement_stability, 0) / faceLen
           : -1, // Signal unavailable
         looking_down_while_speaking: buf.some(v => v.looking_down),
         face_in_frame_pct: faceVisibleBuf.length / len,
-        shoulder_alignment: buf.reduce((sum, v) => sum + v.shoulder_alignment, 0) / len,
+        shoulder_alignment: validShoulderBuf.length > 0
+          ? validShoulderBuf.reduce((sum, v) => sum + v.shoulder_alignment, 0) / validShoulderBuf.length
+          : -1,
+        shoulders_visible_pct: buf.filter(b => b.shoulders_visible).length / len,
+        reclined_pct: buf.filter(b => b.reclined).length / len,
         phone_violation: phoneDetectedRef.current,
         inappropriate_gesture: buf.some(v => v.inappropriate_gesture),
         multiple_people_detected: buf.some(v => v.multiple_people_detected)
@@ -606,7 +612,7 @@ function LiveContent() {
     }
   }, [interviewId, stopAllAudio, startBrowserSTT]);
 
-  const stopSTT = useCallback(() => {
+  const stopSTT = useCallback((_keepWarm: boolean = false) => {
     intentionalCloseRef.current = true;
     setIsListening(false);
     setSttConnected(false);
@@ -735,7 +741,7 @@ function LiveContent() {
       // Do NOT set isCompleteRef.current = true here, because React StrictMode 
       // unmounts and remounts immediately, which would permanently break audio!
       stopAllAudio();
-      stopSTT(true);
+      stopSTT();
       if (telemetryTimerRef.current) clearInterval(telemetryTimerRef.current);
     };
   }, [stopAllAudio, stopSTT]);

@@ -387,7 +387,19 @@ export async function getDailyNews(categories: string[]) {
   return res.json();
 }
 
+export async function refreshDailyNews() {
+  const res = await apiFetch("/api/news/refresh", {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const data = await res.json();
+    throw new Error(data.detail || "Failed to refresh news");
+  }
+  return res.json();
+}
+
 export async function analyzeStory(title: string, summary: string, category: string) {
+
   const res = await apiFetch("/api/news/analyze", {
     method: "POST",
     body: JSON.stringify({ title, summary, category }),
