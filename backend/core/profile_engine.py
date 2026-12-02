@@ -615,6 +615,59 @@ EXTRACTION RULES:
     return result if isinstance(result, dict) else result.model_dump() if hasattr(result, 'model_dump') else result
 
 
+def sanitize_stale_future_claims(items: list[str] | None, now: datetime | None = None) -> list[str]:
+    """
+    Filter out LLM-hallucinated 'future-dated / scheduled / upcoming' timeline accusations
+    when the referenced date is actually on or before `now` (caused by model training cutoff).
+    Preserves legitimate forward-looking career questions (e.g., 'your future role in consulting').
+    """
+    if not items:
+        return []
+    dt = now or datetime.now()
+    future_date_markers = (
+        "in the future",
+        "future-dated",
+        "future dated",
+        "future experience",
+        "future work",
+        "future entry",
+        "future date",
+        "scheduled for",
+        "scheduled work",
+        "scheduled internship",
+        "upcoming ",
+        "hasn't happened yet",
+        "has not happened yet",
+        "unverified, future",
+        "unverified future",
+    )
+    cleaned: list[str] = []
+    for raw in items:
+        text = str(raw).strip()
+        if not text:
+            continue
+        # Normalize unicode hyphens/dashes (e.g. U+2011 non-breaking hyphen)
+        normalized = re.sub(r"[\u2010-\u2015\u2212]", "-", text)
+        low = normalized.lower()
+        if any(m in low for m in future_date_markers):
+            years = [int(y) for y in re.findall(r"\b(20\d{2})\b", normalized)]
+            s_dt, e_dt = _parse_date_range(normalized)
+            is_false_future = False
+            if s_dt and s_dt <= dt:
+                is_false_future = True
+            elif e_dt and e_dt <= dt:
+                is_false_future = True
+            elif years and min(years) <= dt.year:
+                is_false_future = True
+            elif not years and ("future-dated" in low or "future work" in low or "future entry" in low):
+                is_false_future = True
+            if is_false_future:
+                logger.info(f"Filtered stale/hallucinated future-date claim: {text[:120]}")
+                continue
+        cleaned.append(text)
+    return cleaned
+
+
 async def analyze_profile(parsed_profile: dict) -> dict:
     """
     Use LLM to generate intelligence report: strengths, weaknesses,
@@ -625,8 +678,11 @@ async def analyze_profile(parsed_profile: dict) -> dict:
     status_info = build_candidate_status(parsed_profile)
     status_type = status_info.get("status", "unknown")
     prof_months = status_info.get("professional_months", 0.0)
+    today_str = datetime.now().strftime("%B %d, %Y")
 
     system_prompt = f"""You are a senior IIM interview panel preparation system.
+TODAY'S REAL DATE IS: {today_str}.
+Any month or year on or before {today_str} is ALREADY IN THE PAST OR PRESENT (completed/ongoing) — NEVER flag it as a "future" or "scheduled" entry or timeline discrepancy!
 
 Given a candidate's parsed profile, generate a comprehensive intelligence report.
 
@@ -695,5 +751,7 @@ Be ruthless but FAIR. Only probe what's actually there.
             flat[key] = val
         else:
             flat[key] = []
-            
+
+    flat["weaknesses"] = sanitize_stale_future_claims(flat.get("weaknesses", []))
+    flat["pressure_points"] = sanitize_stale_future_claims(flat.get("pressure_points", []))
     return flat

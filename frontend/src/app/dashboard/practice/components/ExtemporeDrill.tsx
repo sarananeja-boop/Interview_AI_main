@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { evaluateExtemporeDrill, getExtemporeTopic } from "@/lib/api";
 import { LOCAL_PRIVACY_NOTE } from "@/lib/localAudioStore";
+import { useDrillVoice } from "../hooks/useDrillVoice";
 
 interface ExtemporeDrillProps {
   profileId: string | null;
@@ -35,23 +36,31 @@ export default function ExtemporeDrill({
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const recognitionRef = useRef<any>(null);
   const speakStartedAtRef = useRef<number | null>(null);
   const transcriptRef = useRef("");
 
+  const handleFinalTranscript = useCallback((chunk: string) => {
+    setTranscript((prev) => (prev ? `${prev} ${chunk}` : chunk));
+  }, []);
+
+  const {
+    isListening,
+    interimText,
+    voiceError,
+    startListening,
+    stopListening,
+    toggleListening,
+  } = useDrillVoice({
+    profileId,
+    onFinalTranscript: handleFinalTranscript,
+  });
+
   useEffect(() => {
-    transcriptRef.current = transcript;
-  }, [transcript]);
+    transcriptRef.current = interimText ? `${transcript} ${interimText}`.trim() : transcript;
+  }, [interimText, transcript]);
 
   const stopMedia = useCallback(() => {
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        /* ignore */
-      }
-      recognitionRef.current = null;
-    }
+    stopListening();
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
       try {
         recorderRef.current.stop();
@@ -63,7 +72,7 @@ export default function ExtemporeDrill({
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
-  }, []);
+  }, [stopListening]);
 
   useEffect(() => {
     return () => {
@@ -114,34 +123,9 @@ export default function ExtemporeDrill({
       /* webcam/mic unavailable — user can still type their structured speech */
     }
 
-    // Browser speech recognition for real-time transcript
-    const win = window as unknown as {
-      SpeechRecognition?: new () => any;
-      webkitSpeechRecognition?: new () => any;
-    };
-    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (SR) {
-      try {
-        const rec = new SR();
-        recognitionRef.current = rec;
-        rec.continuous = true;
-        rec.interimResults = false;
-        rec.lang = "en-IN";
-        rec.onresult = (ev: any) => {
-          let chunk = "";
-          for (let i = ev.resultIndex; i < ev.results.length; i++) {
-            if (ev.results[i].isFinal) chunk += ev.results[i][0].transcript + " ";
-          }
-          if (chunk.trim()) {
-            setTranscript((prev) => (prev ? `${prev} ${chunk.trim()}` : chunk.trim()));
-          }
-        };
-        rec.start();
-      } catch {
-        /* ignore */
-      }
-    }
-  }, []);
+    // Start Deepgram Nova-2 live transcription (falls back to browser STT automatically)
+    void startListening();
+  }, [startListening]);
 
   const finishSpeakingAndGrade = useCallback(async () => {
     stopMedia();
@@ -300,11 +284,27 @@ export default function ExtemporeDrill({
                 </p>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                  <span style={{ fontSize: "0.78rem", fontWeight: 600, color: isListening ? "var(--primary)" : "var(--on-surface-variant)" }}>
+                    {isListening ? "● Mic Live (Deepgram STT)" : "Mic Paused"}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={toggleListening}
+                    style={{ padding: "0.3rem 0.7rem", fontSize: "0.76rem" }}
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
+                      {isListening ? "mic_off" : "mic"}
+                    </span>
+                    {isListening ? "Pause Mic" : "Resume Mic"}
+                  </button>
+                </div>
                 <textarea
                   className="input"
                   rows={6}
                   placeholder="Live voice transcript appears here (you may also type if mic is off)..."
-                  value={transcript}
+                  value={interimText ? `${transcript}${transcript ? " " : ""}${interimText}` : transcript}
                   onChange={(e) => setTranscript(e.target.value)}
                 />
                 <button className="btn btn-primary" onClick={() => void finishSpeakingAndGrade()}>
@@ -392,7 +392,9 @@ export default function ExtemporeDrill({
         </>
       )}
 
-      {error && <p style={{ color: "var(--error)", fontSize: "0.85rem" }}>{error}</p>}
+      {(error || voiceError) && (
+        <p style={{ color: "var(--error)", fontSize: "0.85rem" }}>{error || voiceError}</p>
+      )}
     </div>
   );
 }

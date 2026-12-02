@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { respondProfileDefenseDrill, startProfileDefenseDrill } from "@/lib/api";
+import { useDrillVoice } from "../hooks/useDrillVoice";
 
 interface ProfileDefenseMode {
   mode: string;
@@ -28,10 +29,35 @@ export default function ProfileDefenseDrill({
   const [error, setError] = useState("");
   const [scorecard, setScorecard] = useState<any | null>(null);
   const [turnNumber, setTurnNumber] = useState(0);
+  const [autoSpeak, setAutoSpeak] = useState(true);
 
   const startedAtRef = useRef<number | null>(null);
 
+  const handleFinalTranscript = useCallback((chunk: string) => {
+    if (!startedAtRef.current) {
+      startedAtRef.current = performance.now();
+    }
+    setAnswer((prev) => (prev ? `${prev} ${chunk}` : chunk));
+  }, []);
+
+  const {
+    isListening,
+    isConnecting,
+    interimText,
+    voiceError,
+    isSpeaking,
+    toggleListening,
+    stopListening,
+    speakPrompt,
+    stopSpeaking,
+  } = useDrillVoice({
+    profileId,
+    onFinalTranscript: handleFinalTranscript,
+  });
+
   const handleStart = async () => {
+    stopListening();
+    stopSpeaking();
     setLoading(true);
     setError("");
     setScorecard(null);
@@ -42,6 +68,9 @@ export default function ProfileDefenseDrill({
       const data = await startProfileDefenseDrill(profileId);
       setFocusMode(data.focus_mode);
       setHistory([{ role: "interviewer", content: data.opening_question }]);
+      if (autoSpeak && data.opening_question) {
+        void speakPrompt(data.opening_question);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not start drill");
     } finally {
@@ -50,8 +79,11 @@ export default function ProfileDefenseDrill({
   };
 
   const handleSend = async () => {
-    if (!answer.trim() || loading) return;
-    const text = answer.trim();
+    const combined = `${answer} ${interimText}`.trim();
+    if (!combined || loading) return;
+    stopListening();
+    stopSpeaking();
+
     const durationSec = startedAtRef.current
       ? Math.max(2, (performance.now() - startedAtRef.current) / 1000)
       : null;
@@ -59,7 +91,7 @@ export default function ProfileDefenseDrill({
     setLoading(true);
     setError("");
     const currentHist = [...history];
-    setHistory([...currentHist, { role: "candidate", content: text }]);
+    setHistory([...currentHist, { role: "candidate", content: combined }]);
     setAnswer("");
     startedAtRef.current = null;
 
@@ -68,7 +100,7 @@ export default function ProfileDefenseDrill({
         profile_id: profileId,
         focus_mode: focusMode,
         history: currentHist,
-        answer: text,
+        answer: combined,
         duration_seconds: durationSec,
       });
       setTurnNumber(res.turn_number || turnNumber + 1);
@@ -80,6 +112,9 @@ export default function ProfileDefenseDrill({
           ...prev,
           { role: "interviewer", content: res.followup_question },
         ]);
+        if (autoSpeak) {
+          void speakPrompt(res.followup_question);
+        }
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to submit turn");
@@ -87,6 +122,8 @@ export default function ProfileDefenseDrill({
       setLoading(false);
     }
   };
+
+  const displayAnswer = interimText ? `${answer}${answer ? " " : ""}${interimText}` : answer;
 
   return (
     <div className="drill-workspace">
@@ -99,18 +136,34 @@ export default function ProfileDefenseDrill({
             {modeInfo.subtitle}
           </p>
         </div>
-        <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", alignItems: "center" }}>
           {modeInfo.badges.map((b) => (
             <span key={b} className="drill-pill">{b}</span>
           ))}
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              if (autoSpeak) stopSpeaking();
+              setAutoSpeak((v) => !v);
+            }}
+            style={{ padding: "0.3rem 0.65rem", fontSize: "0.75rem" }}
+            title="Toggle Panelist Voice Readout"
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
+              {autoSpeak ? "volume_up" : "volume_off"}
+            </span>
+            {autoSpeak ? "Voice On" : "Voice Off"}
+          </button>
         </div>
       </div>
 
       {history.length === 0 ? (
         <div>
           <p style={{ fontSize: "0.88rem", color: "var(--on-surface-variant)", marginBottom: "1rem", lineHeight: 1.55 }}>
-            3 sharp back-to-back panel turns tailored automatically to your uploaded CV. Tests calm
-            ownership (Acknowledge → Action → Proof), business-metric depth, and anti-bluff composure.
+            3 sharp back-to-back panel turns tailored automatically to your uploaded CV. Speak
+            into your microphone or type — tests calm ownership (Acknowledge → Action → Proof),
+            business-metric depth, and anti-bluff composure.
           </p>
           <button className="btn btn-primary" onClick={handleStart} disabled={loading}>
             {loading ? "Preparing Panelist..." : "Start 3-Turn Profile Defense"}
@@ -123,8 +176,23 @@ export default function ProfileDefenseDrill({
               key={i}
               className={`chat-bubble ${msg.role === "interviewer" ? "chat-bubble-panel" : "chat-bubble-user"}`}
             >
-              <div style={{ fontSize: "0.7rem", fontWeight: 700, textTransform: "uppercase", color: "var(--outline)", marginBottom: 4 }}>
-                {msg.role === "interviewer" ? "Panelist" : "Your Defense"}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                <span style={{ fontSize: "0.7rem", fontWeight: 700, textTransform: "uppercase", color: "var(--outline)" }}>
+                  {msg.role === "interviewer" ? "Panelist" : "Your Defense"}
+                </span>
+                {msg.role === "interviewer" && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => (isSpeaking ? stopSpeaking() : void speakPrompt(msg.content))}
+                    style={{ padding: "0.18rem 0.5rem", fontSize: "0.72rem" }}
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
+                      {isSpeaking ? "stop" : "volume_up"}
+                    </span>
+                    {isSpeaking ? "Stop" : "Listen"}
+                  </button>
+                )}
               </div>
               {msg.content}
             </div>
@@ -132,11 +200,44 @@ export default function ProfileDefenseDrill({
 
           {!scorecard && (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
+                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: isListening ? "var(--primary)" : "var(--on-surface-variant)" }}>
+                  {isListening
+                    ? "● Listening live via microphone — speak naturally..."
+                    : isConnecting
+                      ? "Connecting microphone..."
+                      : `Turn ${Math.min(3, turnNumber + 1)} of 3 — Speak with Mic or Type`}
+                </span>
+                <button
+                  type="button"
+                  className={`btn ${isListening ? "btn-primary" : "btn-secondary"}`}
+                  onClick={() => {
+                    if (!startedAtRef.current && !isListening) {
+                      startedAtRef.current = performance.now();
+                    }
+                    toggleListening();
+                  }}
+                  disabled={loading}
+                  style={{
+                    padding: "0.45rem 0.95rem",
+                    fontSize: "0.82rem",
+                    background: isListening ? "#dc2626" : undefined,
+                    borderColor: isListening ? "#dc2626" : undefined,
+                    color: isListening ? "#fff" : undefined,
+                  }}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 17 }}>
+                    {isListening ? "mic_off" : "mic"}
+                  </span>
+                  {isListening ? "Stop Mic" : isConnecting ? "Starting Mic..." : "Speak Answer"}
+                </button>
+              </div>
+
               <textarea
                 className="input"
                 rows={4}
-                placeholder={`Turn ${Math.min(3, turnNumber + 1)} of 3 — respond concisely with evidence, no excuses...`}
-                value={answer}
+                placeholder={`Turn ${Math.min(3, turnNumber + 1)} of 3 — click "Speak Answer" or type concisely with evidence...`}
+                value={displayAnswer}
                 onChange={(e) => {
                   if (!startedAtRef.current && e.target.value.trim()) {
                     startedAtRef.current = performance.now();
@@ -145,18 +246,34 @@ export default function ProfileDefenseDrill({
                 }}
                 disabled={loading}
               />
-              <button
-                className="btn btn-primary"
-                onClick={handleSend}
-                disabled={!answer.trim() || loading}
-                style={{ alignSelf: "flex-start" }}
-              >
-                {loading
-                  ? "Panelist Reviewing..."
-                  : turnNumber >= 2
-                    ? "Submit Final Turn & Get Scorecard"
-                    : "Submit Answer"}
-              </button>
+
+              <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={handleSend}
+                  disabled={!displayAnswer.trim() || loading}
+                >
+                  {loading
+                    ? "Panelist Reviewing..."
+                    : turnNumber >= 2
+                      ? "Submit Final Turn & Get Scorecard"
+                      : "Submit Answer"}
+                </button>
+                {displayAnswer.trim() && !loading && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      stopListening();
+                      setAnswer("");
+                      startedAtRef.current = null;
+                    }}
+                    style={{ fontSize: "0.82rem" }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -215,7 +332,9 @@ export default function ProfileDefenseDrill({
         </div>
       )}
 
-      {error && <p style={{ color: "var(--error)", fontSize: "0.85rem" }}>{error}</p>}
+      {(error || voiceError) && (
+        <p style={{ color: "var(--error)", fontSize: "0.85rem" }}>{error || voiceError}</p>
+      )}
     </div>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { evaluateRedemptionDrill } from "@/lib/api";
+import { useDrillVoice } from "../hooks/useDrillVoice";
 
 export interface UnresolvedWeakness {
   interview_id?: string;
@@ -32,12 +33,32 @@ export default function RedemptionDrill({
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [answer, setAnswer] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [listening, setListening] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<any | null>(null);
 
   const startedAtRef = useRef<number | null>(null);
-  const recognitionRef = useRef<any>(null);
+
+  const handleFinalTranscript = useCallback((chunk: string) => {
+    if (!startedAtRef.current) {
+      startedAtRef.current = performance.now();
+    }
+    setAnswer((prev) => (prev ? `${prev} ${chunk}` : chunk));
+  }, []);
+
+  const {
+    isListening,
+    isConnecting,
+    interimText,
+    voiceError,
+    isSpeaking,
+    toggleListening,
+    stopListening,
+    speakPrompt,
+    stopSpeaking,
+  } = useDrillVoice({
+    profileId,
+    onFinalTranscript: handleFinalTranscript,
+  });
 
   // Pre-select matching weakness if deep-linked from Review Report
   useEffect(() => {
@@ -50,64 +71,14 @@ export default function RedemptionDrill({
     if (matchIdx >= 0) setSelectedIdx(matchIdx);
   }, [initialInterviewId, initialTurn, weaknesses]);
 
-  useEffect(() => {
-    return () => {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {
-          /* ignore */
-        }
-      }
-    };
-  }, []);
-
   const current = weaknesses[selectedIdx];
-
-  const toggleVoiceInput = () => {
-    if (listening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        /* ignore */
-      }
-      setListening(false);
-      return;
-    }
-
-    const win = window as unknown as {
-      SpeechRecognition?: new () => any;
-      webkitSpeechRecognition?: new () => any;
-    };
-    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SR) {
-      setError("Browser speech input unavailable here — type your improved answer below.");
-      return;
-    }
-    setError("");
-    if (!startedAtRef.current) startedAtRef.current = performance.now();
-    const rec = new SR();
-    recognitionRef.current = rec;
-    rec.continuous = true;
-    rec.interimResults = false;
-    rec.lang = "en-IN";
-    rec.onstart = () => setListening(true);
-    rec.onend = () => setListening(false);
-    rec.onresult = (ev: any) => {
-      let chunk = "";
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        if (ev.results[i].isFinal) chunk += ev.results[i][0].transcript + " ";
-      }
-      if (chunk.trim()) {
-        setAnswer((prev) => (prev ? `${prev} ${chunk.trim()}` : chunk.trim()));
-      }
-    };
-    rec.start();
-  };
+  const displayAnswer = interimText ? `${answer}${answer ? " " : ""}${interimText}` : answer;
 
   const handleSubmit = async () => {
-    if (!current || !answer.trim() || submitting) return;
-    if (listening) toggleVoiceInput();
+    const combined = displayAnswer.trim();
+    if (!current || !combined || submitting) return;
+    stopListening();
+    stopSpeaking();
     setError("");
     setSubmitting(true);
     const durationSec = startedAtRef.current
@@ -122,9 +93,10 @@ export default function RedemptionDrill({
         question: current.question,
         original_answer: current.original_answer,
         prior_issue: current.issue,
-        new_answer: answer.trim(),
+        new_answer: combined,
         duration_seconds: durationSec,
       });
+      setAnswer(combined);
       setResult(res);
       onCompleted();
     } catch (err: unknown) {
@@ -164,6 +136,8 @@ export default function RedemptionDrill({
             key={`${w.interview_id || idx}-${w.turn_number || idx}`}
             className={`weakness-item ${idx === selectedIdx ? "weakness-item-active" : ""}`}
             onClick={() => {
+              stopListening();
+              stopSpeaking();
               setSelectedIdx(idx);
               setAnswer("");
               setResult(null);
@@ -182,8 +156,21 @@ export default function RedemptionDrill({
 
       {current && (
         <div className="prompt-box">
-          <div style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", color: "var(--primary)", marginBottom: 6 }}>
-            Interviewer Question
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+            <span style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", color: "var(--primary)" }}>
+              Interviewer Question
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => (isSpeaking ? stopSpeaking() : void speakPrompt(current.question))}
+              style={{ padding: "0.2rem 0.55rem", fontSize: "0.74rem" }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
+                {isSpeaking ? "stop" : "volume_up"}
+              </span>
+              {isSpeaking ? "Stop" : "Listen"}
+            </button>
           </div>
           <p style={{ fontSize: "1.02rem", fontWeight: 600, marginBottom: 10 }}>
             {current.question}
@@ -197,20 +184,38 @@ export default function RedemptionDrill({
       )}
 
       <div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-          <label className="label" style={{ margin: 0 }}>Your Improved Delivery</label>
-          <button className="btn btn-secondary" onClick={toggleVoiceInput} style={{ padding: "0.4rem 0.85rem", fontSize: "0.8rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: "0.75rem", flexWrap: "wrap" }}>
+          <label className="label" style={{ margin: 0, color: isListening ? "var(--primary)" : undefined }}>
+            {isListening ? "● Listening via microphone..." : "Your Improved Delivery"}
+          </label>
+          <button
+            type="button"
+            className={`btn ${isListening ? "btn-primary" : "btn-secondary"}`}
+            onClick={() => {
+              if (!startedAtRef.current && !isListening) {
+                startedAtRef.current = performance.now();
+              }
+              toggleListening();
+            }}
+            style={{
+              padding: "0.42rem 0.9rem",
+              fontSize: "0.82rem",
+              background: isListening ? "#dc2626" : undefined,
+              borderColor: isListening ? "#dc2626" : undefined,
+              color: isListening ? "#fff" : undefined,
+            }}
+          >
             <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
-              {listening ? "mic_off" : "mic"}
+              {isListening ? "mic_off" : "mic"}
             </span>
-            {listening ? "Stop Mic" : "Speak Answer"}
+            {isListening ? "Stop Mic" : isConnecting ? "Starting Mic..." : "Speak Answer"}
           </button>
         </div>
         <textarea
           className="input"
           rows={5}
-          placeholder="Deliver a crisp, structured answer grounded in specific metrics or calm honesty..."
-          value={answer}
+          placeholder="Click 'Speak Answer' or type a crisp, structured answer grounded in specific metrics..."
+          value={displayAnswer}
           onChange={(e) => {
             if (!startedAtRef.current && e.target.value.trim()) {
               startedAtRef.current = performance.now();
@@ -220,13 +225,15 @@ export default function RedemptionDrill({
         />
       </div>
 
-      {error && <p style={{ color: "var(--error)", fontSize: "0.85rem" }}>{error}</p>}
+      {(error || voiceError) && (
+        <p style={{ color: "var(--error)", fontSize: "0.85rem" }}>{error || voiceError}</p>
+      )}
 
       <div style={{ display: "flex", gap: "0.75rem" }}>
         <button
           className="btn btn-primary"
           onClick={handleSubmit}
-          disabled={!answer.trim() || submitting}
+          disabled={!displayAnswer.trim() || submitting}
         >
           {submitting ? "Grading Re-Attempt..." : "Grade My Redemption"}
         </button>

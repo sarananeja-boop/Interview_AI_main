@@ -9,3 +9,11 @@
   1. Primary physical metrics (like shoulder alignment) must directly weight the composite score rather than functioning as tiny penalty deductions.
   2. Sub-signal thresholds must match real anatomy: in professional interviews, normal upright sitting shoulder tilt is 0°–3°; anything >8° is already a pronounced lean and must immediately trigger recline penalties.
   3. Recline states must strictly cap the overall score (e.g. `<= 0.38`) so a reclined or side-lying frame can never mathematically score in the 70%–80% range.
+
+## LLM Temporal Grounding & Voice-First Drill UX
+- **Symptom**:
+  1. LLM calls (`analyze_profile`, `drills.py`, etc.) lacked today's calendar date, causing models anchored to a 2024/2025 training cutoff to accuse completed March 2026 internships of being "future-dated / scheduled" — and stale hallucinated `pressure_points` persisted in SQLite.
+  2. Profile-Defense Drill shipped with a text-only textarea (no microphone input), and other drills relied solely on browser `SpeechRecognition` instead of the platform's Deepgram Nova-2 proxy.
+- **Rule**:
+  1. Inject live `CURRENT DATE` centrally inside `LLMProvider` (`_with_temporal_context`) so **every** LLM call across the platform is temporally grounded, and sanitize persisted `pressure_points`/`weaknesses` against false-future hallucinations.
+  2. Every spoken interview or drill surface on Articuly MUST ship with microphone voice input backed by `/api/stt/stream` (Deepgram Nova-2 with filler words + automatic browser SpeechRecognition fallback) alongside typing.

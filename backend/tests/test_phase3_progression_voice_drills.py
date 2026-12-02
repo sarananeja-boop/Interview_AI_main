@@ -166,3 +166,31 @@ def test_phase3_alembic_upgrade_on_fresh_sqlite():
         assert "candidate_skill_state" in tables
         assert "asked_question_history" in tables
         assert "drill_attempts" in tables
+
+
+def test_temporal_grounding_and_stale_future_sanitizer():
+    from datetime import datetime
+    from core.llm_provider import _with_temporal_context, get_temporal_grounding_note
+    from core.profile_engine import sanitize_stale_future_claims
+
+    note = get_temporal_grounding_note(datetime(2026, 12, 2))
+    assert "December 02, 2026" in note
+    assert "Year 2026" in note
+
+    grounded = _with_temporal_context("You are an IIM panelist.")
+    assert "CURRENT DATE:" in grounded
+    # Idempotent: does not double-prepend
+    assert _with_temporal_context(grounded).count("CURRENT DATE:") == 1
+
+    now = datetime(2026, 12, 2)
+    items = [
+        "Upcoming Supple Tek internship (Mar-May 2026)",
+        "Overlapping timeline: scheduled work period (Mar 2026\u2011May 2026)",
+        "Listed for 2024\u20112026, which appears future\u2011dated — explain?",
+        "How does your internship connect to your future role in business analytics?",
+        "Why is your internship scheduled for March 2028 already on your resume?",
+    ]
+    cleaned = sanitize_stale_future_claims(items, now=now)
+    assert len(cleaned) == 2
+    assert "future role in business analytics" in cleaned[0]
+    assert "March 2028" in cleaned[1]

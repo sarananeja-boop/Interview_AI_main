@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user
 from core.llm_provider import llm
-from core.profile_engine import build_candidate_status
+from core.profile_engine import build_candidate_status, sanitize_stale_future_claims
 from core.progression_engine import get_or_create_skill_state, serialize_skill_state
 from core.question_engine import classify_profile
 from core.rate_limit import limiter
@@ -470,16 +470,23 @@ async def start_profile_defense_drill(
             "academic dip, career gap, or core graduation subject). Be firm, professional, never abusive."
         )
 
+    today_str = datetime.now().strftime("%B %d, %Y")
+    clean_pressure_points = sanitize_stale_future_claims(profile.pressure_points or [])
+
     opening = await llm.generate(
         system_prompt=(
-            "You are a senior IIM interview panelist running a focused 3-turn Profile-Defense Pressure Drill. "
+            f"You are a senior IIM interview panelist running a focused 3-turn Profile-Defense Pressure Drill. "
+            f"Today's date is {today_str}. Any experience or internship dated on or before {today_str} is ALREADY "
+            f"COMPLETED or ONGOING — NEVER claim it is in the future or scheduled. "
             "Ask ONE sharp, conversational question (2–3 sentences max). Never output speaker labels."
         ),
-        user_message=f"""CANDIDATE PROFILE:
+        user_message=f"""TODAY'S DATE: {today_str}
+
+CANDIDATE PROFILE:
 {json.dumps(parsed, default=str)[:2500]}
 
 PRESSURE POINTS:
-{json.dumps(profile.pressure_points or [])}
+{json.dumps(clean_pressure_points)}
 
 DIRECTIVE:
 {focus_instruction}""",

@@ -192,9 +192,12 @@ async def stt_stream(ws: WebSocket):
         await _safe_close(ws, code=1011)
         return
 
-    # Require an active, user-owned interview_id (prevents unattached free-for-all STT usage)
+    # Require either an active user-owned interview_id OR mode=drill (still authenticated & rate-limited)
+    mode = (ws.query_params.get("mode") or "interview").strip().lower()
     interview_id = (ws.query_params.get("interview_id") or "").strip()
-    if not interview_id:
+    profile_id = (ws.query_params.get("profile_id") or "").strip()
+
+    if mode != "drill" and not interview_id:
         await _safe_send_json(ws, {"type": "error", "message": "Active interview_id is required"})
         await _safe_close(ws, code=1008)
         return
@@ -206,8 +209,8 @@ async def stt_stream(ws: WebSocket):
         await _safe_close(ws, code=1008)
         return
 
-    # Verify interview ownership + active status in DB on every connection
-    cache_key = f"{user_id}:{interview_id}"
+    # Verify session/profile ownership in DB on every connection
+    cache_key = f"{user_id}:drill:{profile_id}" if mode == "drill" else f"{user_id}:{interview_id}"
     extracted_kws: set[str] = set()
     try:
         from db import async_session
@@ -215,34 +218,50 @@ async def stt_stream(ws: WebSocket):
         from sqlalchemy import select
 
         async with async_session() as db:
-            result = await db.execute(
-                select(Interview).where(
-                    Interview.id == interview_id,
-                    Interview.user_id == user_id,
-                )
-            )
-            interview = result.scalar_one_or_none()
-            if not interview or interview.status != "active":
-                await _safe_send_json(ws, {"type": "error", "message": "Active interview not found or unauthorized"})
-                await _safe_close(ws, code=1008)
-                return
-
-            if cache_key in _INTERVIEW_KEYWORDS_CACHE:
-                _INTERVIEW_KEYWORDS_CACHE.move_to_end(cache_key)
-                extracted_kws = set(_INTERVIEW_KEYWORDS_CACHE[cache_key])
+            if mode == "drill":
+                if profile_id:
+                    profile_result = await db.execute(
+                        select(Profile).where(
+                            Profile.id == profile_id,
+                            Profile.user_id == user_id,
+                        )
+                    )
+                    profile = profile_result.scalar_one_or_none()
+                    if not profile:
+                        await _safe_send_json(ws, {"type": "error", "message": "Profile not found or unauthorized"})
+                        await _safe_close(ws, code=1008)
+                        return
+                    if profile.parsed_profile:
+                        extracted_kws = sanitize_profile_keywords(profile.parsed_profile)
             else:
-                profile_result = await db.execute(
-                    select(Profile).where(Profile.id == interview.profile_id)
+                result = await db.execute(
+                    select(Interview).where(
+                        Interview.id == interview_id,
+                        Interview.user_id == user_id,
+                    )
                 )
-                profile = profile_result.scalar_one_or_none()
-                if profile and profile.parsed_profile:
-                    extracted_kws = sanitize_profile_keywords(profile.parsed_profile)
-                _INTERVIEW_KEYWORDS_CACHE[cache_key] = set(extracted_kws)
-                while len(_INTERVIEW_KEYWORDS_CACHE) > _MAX_KEYWORDS_CACHE:
-                    _INTERVIEW_KEYWORDS_CACHE.popitem(last=False)
+                interview = result.scalar_one_or_none()
+                if not interview or interview.status != "active":
+                    await _safe_send_json(ws, {"type": "error", "message": "Active interview not found or unauthorized"})
+                    await _safe_close(ws, code=1008)
+                    return
+
+                if cache_key in _INTERVIEW_KEYWORDS_CACHE:
+                    _INTERVIEW_KEYWORDS_CACHE.move_to_end(cache_key)
+                    extracted_kws = set(_INTERVIEW_KEYWORDS_CACHE[cache_key])
+                else:
+                    profile_result = await db.execute(
+                        select(Profile).where(Profile.id == interview.profile_id)
+                    )
+                    profile = profile_result.scalar_one_or_none()
+                    if profile and profile.parsed_profile:
+                        extracted_kws = sanitize_profile_keywords(profile.parsed_profile)
+                    _INTERVIEW_KEYWORDS_CACHE[cache_key] = set(extracted_kws)
+                    while len(_INTERVIEW_KEYWORDS_CACHE) > _MAX_KEYWORDS_CACHE:
+                        _INTERVIEW_KEYWORDS_CACHE.popitem(last=False)
     except Exception as e:
-        logger.error(f"Failed to verify interview for STT: {e}")
-        await _safe_send_json(ws, {"type": "error", "message": "Unable to verify interview session"})
+        logger.error(f"Failed to verify session for STT: {e}")
+        await _safe_send_json(ws, {"type": "error", "message": "Unable to verify voice session"})
         await _safe_close(ws, code=1011)
         return
 

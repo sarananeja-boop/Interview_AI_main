@@ -8,6 +8,7 @@ as a ultra-fast backup.
 """
 
 import asyncio
+from datetime import datetime
 import json
 import logging
 import re
@@ -24,6 +25,25 @@ logger = logging.getLogger(__name__)
 # Groq free-tier TPM ceiling guard (~8,000 TPM per model)
 GROQ_SAFE_INPUT_TOKEN_LIMIT = 5200
 _THINK_TAG_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", re.IGNORECASE)
+
+
+def get_temporal_grounding_note(now: datetime | None = None) -> str:
+    """Authoritative live date anchor injected into every LLM system prompt."""
+    dt = now or datetime.now()
+    today_str = dt.strftime("%B %d, %Y")
+    return (
+        f"CURRENT DATE: {today_str} (Year {dt.year}). "
+        f"Treat {today_str} as today's real calendar date. Any month or year on or before {today_str} "
+        f"is in the PAST or PRESENT (completed or ongoing) — NEVER call dates on or before {today_str} "
+        f"'in the future', 'upcoming', 'scheduled', or 'unverified future experience'."
+    )
+
+
+def _with_temporal_context(system_prompt: str) -> str:
+    if system_prompt and "CURRENT DATE:" in system_prompt:
+        return system_prompt
+    anchor = get_temporal_grounding_note()
+    return f"{anchor}\n\n{system_prompt}" if system_prompt else anchor
 
 
 def _strip_think_blocks(text: str) -> str:
@@ -430,7 +450,7 @@ class LLMProvider:
             dict if schema is provided (parsed JSON), str otherwise
         """
         messages = [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": _with_temporal_context(system_prompt)},
             {"role": "user", "content": user_message},
         ]
 
@@ -487,7 +507,7 @@ class LLMProvider:
             schema: Optional Pydantic schema for structured output
             temperature: Creativity control
         """
-        messages = [{"role": "system", "content": system_prompt}]
+        messages = [{"role": "system", "content": _with_temporal_context(system_prompt)}]
 
         for msg in conversation_history:
             role = msg["role"]
@@ -578,7 +598,7 @@ class LLMProvider:
         Stream interviewer tokens with <think>...</think> suppression.
         Falls back cleanly across Groq -> OpenRouter -> Gemini before emitting text.
         """
-        messages = [{"role": "system", "content": system_prompt}]
+        messages = [{"role": "system", "content": _with_temporal_context(system_prompt)}]
         for msg in conversation_history:
             role = msg["role"]
             if role in ("model", "interviewer"):
@@ -696,7 +716,7 @@ class LLMProvider:
         """
         logger.info("📰 Running news analysis with OpenRouter Llama (Groq backup)...")
         messages = [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": _with_temporal_context(system_prompt)},
             {"role": "user", "content": user_message},
         ]
 
@@ -769,7 +789,7 @@ class LLMProvider:
         )
 
         messages = [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": _with_temporal_context(system_prompt)},
             {"role": "user", "content": user_message},
         ]
 
