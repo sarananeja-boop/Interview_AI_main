@@ -2,12 +2,13 @@
 
 import SettingsModal from "@/app/components/SettingsModal";
 import ThemeToggle from "@/app/components/ThemeToggle";
-import Logo from "@/app/components/Logo";
+import AppSidebar from "@/app/components/AppSidebar";
 import ActivityCalendar from "@/app/components/ActivityCalendar";
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { isAuthenticated, getUser, logout, listProfiles, uploadResume, listInterviewHistory, deleteProfile } from "@/lib/api";
+import { isAuthenticated, getUser, listProfiles, uploadResume, listInterviewHistory, deleteProfile } from "@/lib/api";
+import { formatPersonaLabel } from "@/lib/constants";
 
 interface Profile {
   id: string;
@@ -35,14 +36,6 @@ export default function DashboardPage() {
   const [uploadError, setUploadError] = useState("");
   const [dragActive, setDragActive] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-
-  const PERSONA_DISPLAY_NAMES: Record<string, string> = {
-    iim_a: "IIM Ahmedabad",
-    iim_b: "IIM Bangalore",
-    iim_c: "IIM Calcutta",
-    iim_l: "IIM Lucknow",
-    iim_general: "General IIM",
-  };
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -124,47 +117,7 @@ export default function DashboardPage() {
   return (
     <div className="dashboard-layout">
       {/* ── Sidebar ── */}
-      <nav className="sidebar">
-        <div className="sidebar-header" style={{ marginBottom: "1rem", paddingLeft: "0.5rem" }}>
-          <Logo width={36} height={36} showText={true} />
-        </div>
-
-        <button className="sidebar-cta" onClick={() => router.push("/interview/setup")}>
-          <span className="material-symbols-outlined filled" style={{ fontSize: 18 }}>add</span>
-          New Mock Interview
-        </button>
-
-        <div className="sidebar-nav">
-          <div className="sidebar-nav-label">Menu</div>
-          <Link className="nav-item nav-item-active" href="/dashboard">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>space_dashboard</span>
-            Dashboard
-          </Link>
-          <Link className="nav-item" href="/dashboard/news">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>article</span>
-            Daily News
-          </Link>
-          <Link className="nav-item" href="/dashboard/personas">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>folder_shared</span>
-            Personas
-          </Link>
-          <Link className="nav-item" href="/interview/setup">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>psychology</span>
-            New Interview
-          </Link>
-          <Link className="nav-item" href="/dashboard/history">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>history_edu</span>
-            Interview History
-          </Link>
-        </div>
-
-        <div className="sidebar-footer">
-          <button className="nav-item logout-btn" onClick={logout}>
-            <span className="material-symbols-outlined" style={{ fontSize: 18 }}>logout</span>
-            Log Out
-          </button>
-        </div>
-      </nav>
+      <AppSidebar activePage="dashboard" user={user} />
 
       {/* ── Main Content ── */}
       <main className="main-content">
@@ -221,7 +174,7 @@ export default function DashboardPage() {
                 </p>
                 <input
                   type="file"
-                  accept=".pdf,.docx,.doc,.txt"
+                  accept=".pdf,.docx,.txt"
                   onChange={handleFileInput}
                   className="upload-input"
                   id="resume-upload"
@@ -314,9 +267,7 @@ export default function DashboardPage() {
                   </div>
                   <div className="recent-info">
                     <div className="recent-title">
-                      {PERSONA_DISPLAY_NAMES[interview.persona] 
-                        ? `${PERSONA_DISPLAY_NAMES[interview.persona]} Panel` 
-                        : (interview.persona ? `${interview.persona.charAt(0).toUpperCase() + interview.persona.slice(1)} Panel` : "Mock Interview")}
+                      {formatPersonaLabel(interview.persona, true)}
                     </div>
                     <div className="recent-meta">
                       {new Date(interview.started_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
@@ -358,122 +309,6 @@ export default function DashboardPage() {
           width: 100vw;
           min-width: 100vw;
           overflow-x: hidden;
-        }
-
-        /* ═══════════════════════════════════
-           Sidebar
-           ═══════════════════════════════════ */
-        .sidebar {
-          width: var(--sidebar-width, 260px);
-          height: 100vh;
-          position: fixed;
-          left: 0;
-          top: 0;
-          z-index: 40;
-          display: flex;
-          flex-direction: column;
-          padding: 1.25rem 1rem;
-          background: color-mix(in srgb, var(--on-surface) 3%, transparent);
-          backdrop-filter: blur(24px);
-          -webkit-backdrop-filter: blur(24px);
-          border-right: 1px solid color-mix(in srgb, var(--on-surface) 10%, transparent);
-        }
-
-        .sidebar-header {
-          display: flex;
-          align-items: center;
-          gap: 1rem;
-          padding-left: 0.5rem;
-          margin-bottom: 1.5rem;
-        }
-
-        .sidebar-cta {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 0.5rem;
-          padding: 0.875rem 1rem;
-          margin: 0 0.5rem 1.5rem;
-          background: var(--primary);
-          color: var(--on-primary);
-          font-family: var(--font-sans);
-          font-size: 0.875rem;
-          font-weight: 600;
-          border: none;
-          border-radius: 12px;
-          cursor: pointer;
-          transition: all 0.2s ease;
-        }
-
-        .sidebar-cta:hover {
-          background: var(--primary-container);
-          color: var(--on-primary-container);
-          transform: translateY(-1px);
-        }
-
-        .sidebar-nav {
-          display: flex;
-          flex-direction: column;
-          gap: 0.75rem;
-          flex: 1;
-          padding: 0 0.5rem;
-        }
-
-        .sidebar-nav-label {
-          font-size: 0.65rem;
-          font-weight: 600;
-          color: var(--outline);
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
-          padding: 0 0.75rem;
-          margin-bottom: 0.5rem;
-        }
-
-        .nav-item {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-          padding: 0.75rem 1rem;
-          border-radius: 8px;
-          font-size: 0.85rem;
-          font-weight: 500;
-          color: var(--on-surface-variant);
-          cursor: pointer;
-          transition: all 0.15s ease;
-          border: none;
-          text-decoration: none;
-          background: none;
-          font-family: var(--font-sans);
-          width: 100%;
-          text-align: left;
-        }
-
-        .nav-item:hover {
-          background: var(--surface-variant);
-          color: var(--on-surface);
-        }
-
-        .nav-item.nav-item-active {
-          background: rgba(21, 69, 57, 0.08);
-          color: var(--primary);
-          font-weight: 600;
-        }
-
-        .sidebar-footer {
-          margin-top: auto;
-          padding: 0.75rem 0.5rem 0;
-          border-top: 1px solid rgba(0, 0, 0, 0.06);
-        }
-
-        .logout-btn {
-          color: var(--on-surface-variant);
-          font-size: 0.8rem;
-          padding: 0.5rem 0.75rem;
-        }
-
-        .logout-btn:hover {
-          color: var(--error);
-          background: rgba(239, 68, 68, 0.06);
         }
 
         /* ═══════════════════════════════════

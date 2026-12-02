@@ -2,17 +2,22 @@
 
 import SettingsModal from "@/app/components/SettingsModal";
 import ThemeToggle from "@/app/components/ThemeToggle";
-import Logo from "@/app/components/Logo";
+import AppSidebar from "@/app/components/AppSidebar";
 
 import { useEffect, useState, useCallback, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  isAuthenticated, getUser, logout,
+  isAuthenticated, getUser,
   getProfile, updateProfile, deleteProfile,
   getProfileHistory, getPersonaAnalytics,
   getActivePersonaId, setActivePersonaId, clearActivePersonaId,
 } from "@/lib/api";
+import {
+  INDIAN_STATES,
+  CANDIDATE_INTEREST_CATEGORIES as CATEGORIES,
+  PERSONA_DISPLAY_NAMES as PANEL_NAMES,
+} from "@/lib/constants";
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceLine, Dot,
@@ -49,37 +54,6 @@ interface Analytics {
   swot: { strengths: string[]; weaknesses: string[]; opportunities: string[]; threats: string[] };
   interview_count: number;
 }
-
-const INDIAN_STATES = [
-  "Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chhattisgarh","Goa","Gujarat",
-  "Haryana","Himachal Pradesh","Jharkhand","Karnataka","Kerala","Madhya Pradesh",
-  "Maharashtra","Manipur","Meghalaya","Mizoram","Nagaland","Odisha","Punjab","Rajasthan",
-  "Sikkim","Tamil Nadu","Telangana","Tripura","Uttar Pradesh","Uttarakhand","West Bengal",
-  "Andaman and Nicobar Islands","Chandigarh","Dadra and Nagar Haveli and Daman and Diu",
-  "Delhi","Jammu and Kashmir","Ladakh","Lakshadweep","Puducherry","International",
-];
-
-const CATEGORIES = [
-  { id: "Geopolitics", icon: "public" },
-  { id: "Finance", icon: "account_balance" },
-  { id: "Consulting", icon: "cases" },
-  { id: "Marketing", icon: "campaign" },
-  { id: "Operations", icon: "conveyor_belt" },
-  { id: "Product Management", icon: "inventory_2" },
-  { id: "Data Analytics", icon: "query_stats" },
-  { id: "Startups", icon: "rocket_launch" },
-  { id: "Economics", icon: "trending_up" },
-  { id: "Technology", icon: "computer" },
-  { id: "Social Impact", icon: "volunteer_activism" },
-  { id: "Public Policy", icon: "gavel" },
-  { id: "Sports", icon: "sports_cricket" },
-];
-
-const PANEL_NAMES: Record<string, string> = {
-  iim_a: "IIM Ahmedabad", iim_b: "IIM Bangalore", iim_c: "IIM Calcutta",
-  iim_l: "IIM Lucknow", iim_general: "General IIM", skeptic: "Skeptic",
-  academic: "Academic", friendly_trap: "Friendly Trap", mixed: "Mixed",
-};
 
 function fmtScore(s?: number) {
   return s != null ? s.toFixed(1) : "—";
@@ -230,40 +204,6 @@ export default function PersonaDetailPage({ params }: { params: Promise<{ id: st
           background: var(--background); color: var(--on-background);
           width: 100vw; overflow-x: hidden;
         }
-
-        /* ── Sidebar ── */
-        .sidebar {
-          width: 260px; height: 100vh; position: fixed; left: 0; top: 0;
-          z-index: 40; display: flex; flex-direction: column;
-          padding: 1.25rem 1rem; background: var(--surface);
-          border-right: 1px solid var(--border-subtle);
-        }
-        .sidebar-header { display: flex; align-items: center; gap: 1rem; padding-left: 0.5rem; margin-bottom: 1.5rem; }
-        .sidebar-cta {
-          display: flex; align-items: center; justify-content: center; gap: 0.5rem;
-          padding: 0.875rem 1rem; margin: 0 0.5rem 1.5rem;
-          background: var(--primary); color: var(--on-primary);
-          font-family: var(--font-sans); font-size: 0.875rem; font-weight: 600;
-          border: none; border-radius: 12px; cursor: pointer; transition: all 0.2s ease;
-        }
-        .sidebar-cta:hover { background: var(--primary-container); color: var(--on-primary-container); transform: translateY(-1px); }
-        .sidebar-nav { display: flex; flex-direction: column; gap: 0.75rem; flex: 1; padding: 0 0.5rem; }
-        .sidebar-nav-label { font-size: 0.65rem; font-weight: 600; color: var(--outline); text-transform: uppercase; letter-spacing: 0.08em; padding: 0 0.75rem; margin-bottom: 0.5rem; }
-        .nav-item {
-          display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem;
-          border-radius: 8px; font-size: 0.85rem; font-weight: 500;
-          color: var(--on-surface-variant); cursor: pointer; transition: all 0.15s ease;
-          border: none; text-decoration: none; background: none;
-          font-family: var(--font-sans); width: 100%; text-align: left;
-        }
-        .nav-item:hover { background: var(--surface-variant); color: var(--on-surface); }
-        .nav-item.active { background: var(--primary-container); color: var(--on-primary-container); font-weight: 600; }
-        .sidebar-footer { margin-top: auto; padding: 1rem 0.5rem; border-top: 1px solid var(--border-subtle); }
-        .user-row { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
-        .user-avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--gradient-hero); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.85rem; }
-        .user-name { font-size: 0.85rem; font-weight: 600; color: var(--on-surface); }
-        .user-email { font-size: 0.75rem; color: var(--outline); }
-        .logout-btn:hover { color: var(--error); }
 
         /* ── Main ── */
         .main-content { flex: 1; min-width: 0; margin-left: 260px; padding: 2.5rem 3.5rem 6rem; min-height: 100vh; animation: fadeIn 0.3s ease; }
@@ -462,45 +402,12 @@ export default function PersonaDetailPage({ params }: { params: Promise<{ id: st
       <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
 
       {/* ── Sidebar ── */}
-      <nav className="sidebar">
-        <div className="sidebar-header">
-          <Logo width={36} height={36} showText={true} />
-        </div>
-        <button className="sidebar-cta" onClick={() => router.push(`/interview/setup?profile=${profileId}`)}>
-          <span className="material-symbols-outlined filled" style={{ fontSize: 18 }}>add</span>
-          Start Interview
-        </button>
-        <div className="sidebar-nav">
-          <div className="sidebar-nav-label">Menu</div>
-          <Link className="nav-item" href="/dashboard">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>space_dashboard</span>Dashboard
-          </Link>
-          <Link className="nav-item" href="/dashboard/news">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>article</span>Daily News
-          </Link>
-          <Link className="nav-item active" href="/dashboard/personas">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>folder_shared</span>Personas
-          </Link>
-          <Link className="nav-item" href="/interview/setup">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>psychology</span>New Interview
-          </Link>
-          <Link className="nav-item" href="/dashboard/history">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>history_edu</span>Interview History
-          </Link>
-        </div>
-        <div className="sidebar-footer">
-          <div className="user-row">
-            <div className="user-avatar">{user.name?.[0] || "U"}</div>
-            <div>
-              <div className="user-name">{user.name}</div>
-              <div className="user-email">{user.email}</div>
-            </div>
-          </div>
-          <button className="nav-item logout-btn" onClick={logout}>
-            <span className="material-symbols-outlined" style={{ fontSize: 18 }}>logout</span>Log Out
-          </button>
-        </div>
-      </nav>
+      <AppSidebar
+        activePage="personas"
+        ctaLabel="Start Interview"
+        ctaHref={`/interview/setup?profile=${profileId}`}
+        user={user}
+      />
 
       {/* ── Main ── */}
       <main className="main-content">

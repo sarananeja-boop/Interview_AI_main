@@ -1,0 +1,534 @@
+.personas-page.dashboard-layout {
+  display: flex;
+  min-height: 100vh;
+  background: var(--background);
+  color: var(--on-background);
+  width: 100vw;
+  min-width: 100vw;
+  overflow-x: hidden;
+}
+
+.personas-page .main-content {
+  margin-left: var(--sidebar-width, 260px);
+  padding: 2.5rem 4rem 6rem;
+  width: calc(100vw - var(--sidebar-width, 260px));
+}
+
+.personas-page .hero-section {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  position: relative;
+}
+
+.personas-page .hero-heading {
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--on-background);
+  line-height: 1.2;
+  margin-bottom: 0.25rem;
+}
+
+.personas-page .hero-subtitle {
+  font-size: 0.95rem;
+  color: var(--outline);
+}
+
+.personas-page .settings-top-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: var(--border-subtle);
+  background: var(--surface);
+  color: var(--on-surface-variant);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: var(--shadow-sm);
+}
+
+.personas-page .settings-top-btn:hover {
+  background: var(--surface-variant);
+  color: var(--on-surface);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.personas-page .upload-card {
+  background: var(--surface);
+  border: var(--border-subtle);
+  border-radius: var(--radius-lg);
+  margin-top: 2rem;
+  margin-bottom: var(--space-xl);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.personas-page .upload-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1.25rem 1.5rem;
+  border-bottom: var(--border-subtle);
+  background: color-mix(in srgb, var(--on-surface) 2%, transparent);
+}
+
+.personas-page .upload-card-title {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--on-surface);
+  margin: 0;
+}
+
+.personas-page .tab-switcher {
+  display: flex;
+  background: var(--surface-container);
+  border-radius: 20px;
+  padding: 4px;
+  gap: 4px;
+}
+
+.personas-page .tab-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  border-radius: 16px;
+  border: none;
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-family: var(--font-sans);
+}
+
+.personas-page .tab-btn:hover {
+  color: var(--on-surface);
+}
+
+.personas-page .tab-active {
+  background: var(--surface-container-lowest);
+  color: var(--on-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.personas-page .upload-zone {
+  margin: 1.5rem;
+  border: 2px dashed var(--outline-variant);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2xl);
+  text-align: center;
+  transition: all var(--transition-base);
+  cursor: pointer;
+  position: relative;
+}
+
+.personas-page .upload-zone:hover,
+.personas-page .upload-zone-active {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 5%, transparent);
+}
+
+.personas-page .upload-zone-uploading {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 3%, transparent);
+  cursor: wait;
+}
+
+.personas-page .upload-icon-wrap {
+  margin-bottom: 0.75rem;
+}
+
+.personas-page .upload-main-text {
+  font-weight: 500;
+  color: var(--on-surface);
+  margin-bottom: 0.25rem;
+}
+
+.personas-page .upload-sub-text {
+  font-size: 0.85rem;
+  color: var(--outline);
+  margin-bottom: 1rem;
+}
+
+.personas-page .upload-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.personas-page .upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 1.25rem;
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  position: relative;
+  z-index: 2;
+}
+
+.personas-page .paste-zone {
+  padding: 1.5rem;
+}
+
+.personas-page .paste-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.personas-page .paste-submit-btn {
+  align-self: flex-start;
+}
+
+.personas-page .upload-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.personas-page .loading-text {
+  font-size: 0.9rem;
+  color: var(--on-surface-variant);
+}
+
+.personas-page .spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid color-mix(in srgb, var(--primary) 20%, transparent);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.personas-page .auth-error {
+  color: var(--error);
+  background: var(--error-container);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  font-size: 0.85rem;
+  text-align: center;
+  margin: 0 1.5rem 1.5rem;
+}
+
+.personas-page .profiles-section {
+  margin-top: 3rem;
+}
+
+.personas-page .profiles-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.25rem;
+}
+
+.personas-page .profiles-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.personas-page .profiles-title {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.personas-page .profile-count {
+  font-size: 0.85rem;
+  color: var(--outline);
+  font-weight: 500;
+}
+
+.personas-page .profiles-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.personas-page .profile-card {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 1.25rem 1.5rem;
+  background: var(--surface);
+  border: var(--border-subtle);
+  border-radius: var(--radius-lg);
+  transition: all var(--transition-base);
+  box-shadow: var(--shadow-sm);
+}
+
+.personas-page .profile-card:hover {
+  border-color: var(--primary-fixed-dim);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+
+.personas-page .profile-card-active {
+  border: 1px solid var(--primary);
+  background: var(--surface-container-lowest);
+  box-shadow: 0 4px 20px rgba(21, 69, 57, 0.08);
+}
+
+.personas-page .profile-icon-wrap {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--primary-container);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.personas-page .active-dot {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 10px;
+  height: 10px;
+  background: #22c55e;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+}
+
+.personas-page .profile-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.personas-page .profile-name {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--on-surface);
+  margin-bottom: 2px;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.personas-page .active-pill {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #22c55e;
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  padding: 2px 8px;
+  border-radius: 20px;
+  letter-spacing: 0.04em;
+}
+
+.personas-page .profile-meta {
+  font-size: 0.85rem;
+  color: var(--outline);
+}
+
+.personas-page .profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.personas-page .action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0.6rem 1rem;
+  border-radius: 8px;
+  border: var(--border-subtle);
+  background: var(--surface);
+  color: var(--on-surface-variant);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-decoration: none;
+  font-family: var(--font-sans);
+}
+
+.personas-page .action-btn:hover {
+  background: var(--surface-variant);
+  color: var(--on-surface);
+  border-color: var(--outline-variant);
+}
+
+.personas-page .set-active-btn {
+  background: rgba(34, 197, 94, 0.08);
+  color: #22c55e;
+  border: 1px solid rgba(34, 197, 94, 0.25);
+}
+
+.personas-page .delete-btn {
+  color: var(--error);
+  border-color: transparent;
+  background: transparent;
+  padding: 0.6rem;
+}
+
+.personas-page .delete-btn:hover {
+  background: var(--error-container);
+  color: var(--on-error-container);
+  border-color: transparent;
+}
+
+.personas-page .start-btn {
+  background: var(--primary);
+  color: var(--on-primary);
+  border: none;
+}
+
+.personas-page .start-btn:hover {
+  background: var(--primary-container);
+  color: var(--on-primary);
+}
+
+/* Naming Modal */
+.personas-page .naming-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.personas-page .naming-card {
+  background: var(--surface);
+  border: var(--border-subtle);
+  border-radius: 20px;
+  padding: 2rem;
+  max-width: 440px;
+  width: 100%;
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.3);
+  animation: slideUp 0.25s ease;
+}
+
+.personas-page .naming-badge {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(34, 197, 94, 0.12);
+  border: 2px solid rgba(34, 197, 94, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 1.25rem;
+}
+
+.personas-page .naming-title {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--on-surface);
+  text-align: center;
+  margin-bottom: 0.5rem;
+}
+
+.personas-page .naming-subtitle {
+  font-size: 0.875rem;
+  color: var(--outline);
+  text-align: center;
+  margin-bottom: 1.5rem;
+}
+
+.personas-page .naming-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--on-surface-variant);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 0.5rem;
+}
+
+.personas-page .naming-input {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--primary);
+  border-radius: 10px;
+  background: var(--background);
+  color: var(--on-surface);
+  font-family: var(--font-sans);
+  font-size: 0.95rem;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(21, 69, 57, 0.1);
+}
+
+.personas-page .naming-actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.personas-page .naming-skip-btn {
+  flex: 1;
+  padding: 0.75rem;
+  border-radius: 10px;
+  border: var(--border-subtle);
+  background: var(--surface-variant);
+  color: var(--on-surface-variant);
+  font-family: var(--font-sans);
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.personas-page .naming-save-btn {
+  flex: 2;
+  padding: 0.75rem;
+  border-radius: 10px;
+  border: none;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-family: var(--font-sans);
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 0.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.personas-page .naming-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: white;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  display: inline-block;
+}
+
+@media (max-width: 768px) {
+  .personas-page .main-content {
+    margin-left: 0;
+    width: 100%;
+    padding: 1.5rem 1.25rem 4rem;
+  }
+
+  .personas-page .profile-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

@@ -1,12 +1,11 @@
 "use client";
 import SettingsModal from "@/app/components/SettingsModal";
 import { useEffect, useState, Suspense } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { getEvaluation, ensureAuth, getUser, logout } from "@/lib/api";
+import { getEvaluation, ensureAuth, getUser } from "@/lib/api";
 
 import ThemeToggle from "../../components/ThemeToggle";
-import Logo from "@/app/components/Logo";
+import AppSidebar from "@/app/components/AppSidebar";
 interface DimensionScore {
   dimension: string;
   score: number;
@@ -129,65 +128,7 @@ function ReviewContent() {
   return (
     <div className="dashboard-layout">
       {/* ── Sidebar ── */}
-      <nav className="sidebar">
-        {/* Branding */}
-        <div className="sidebar-header" style={{ marginBottom: "1rem", paddingLeft: "0.5rem" }}>
-          <Logo width={36} height={36} showText={true} />
-        </div>
-
-        {/* New Interview CTA */}
-        <button
-          className="sidebar-cta"
-          onClick={() => router.push("/interview/setup")}
-        >
-          <span className="material-symbols-outlined filled" style={{ fontSize: 18 }}>add</span>
-          New Mock Interview
-        </button>
-
-        {/* Navigation */}
-        <div className="sidebar-nav">
-          <div className="sidebar-nav-label">Menu</div>
-          <Link className="nav-item" href="/dashboard">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>space_dashboard</span>
-            Dashboard
-          </Link>
-          <Link className="nav-item" href="/dashboard/news">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>article</span>
-            Daily News
-          </Link>
-          <Link className="nav-item" href="/dashboard/personas">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>folder_shared</span>
-            Personas
-          </Link>
-          <Link className="nav-item" href="/interview/setup">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>psychology</span>
-            New Interview
-          </Link>
-          <Link className="nav-item nav-item-active" href="#">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>analytics</span>
-            Report
-          </Link>
-          <Link className="nav-item" href="/dashboard/history">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>history_edu</span>
-            Interview History
-          </Link>
-        </div>
-
-        {/* Footer: User + Logout */}
-        <div className="sidebar-footer">
-          <div className="sidebar-user">
-            <div className="user-avatar">{user?.name?.[0] || "U"}</div>
-            <div className="user-info">
-              <div className="user-name">{user?.name || "User"}</div>
-              <div className="user-email">{user?.email || ""}</div>
-            </div>
-          </div>
-          <button className="nav-item logout-btn" onClick={logout}>
-            <span className="material-symbols-outlined" style={{ fontSize: 18 }}>logout</span>
-            Log Out
-          </button>
-        </div>
-      </nav>
+      <AppSidebar activePage="review" user={user} />
 
       {/* ── Main Content ── */}
       <main className="main-content">
@@ -506,181 +447,6 @@ function ReviewContent() {
           width: 100vw;
           min-width: 100vw;
           overflow-x: hidden;
-        }
-
-        .sidebar {
-          width: var(--sidebar-width, 260px);
-          height: 100vh;
-          position: fixed;
-          left: 0;
-          top: 0;
-          z-index: 40;
-          display: flex;
-          flex-direction: column;
-          padding: 1.25rem 1rem;
-          background: var(--surface);
-          border-right: 1px solid var(--border-subtle);
-        }
-
-        .sidebar-header {
-          display: flex;
-          align-items: center;
-          gap: 1rem;
-          padding-left: 0.5rem;
-          margin-bottom: 1.5rem;
-        }
-
-        .sidebar-logo-icon {
-          width: 40px;
-          height: 40px;
-          border-radius: 12px;
-          background: var(--primary-container);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-        }
-
-        .sidebar-brand {
-          font-family: var(--font-display);
-          font-size: 1.15rem;
-          font-weight: 700;
-          color: var(--on-surface);
-          letter-spacing: -0.02em;
-          line-height: 1.2;
-        }
-
-        .sidebar-subtitle {
-          font-size: 0.65rem;
-          font-weight: 600;
-          color: var(--outline);
-          text-transform: uppercase;
-          letter-spacing: 0.1em;
-          margin-top: 2px;
-        }
-
-        .sidebar-cta {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 0.5rem;
-          padding: 0.875rem 1rem;
-          margin: 0 0.5rem 1.5rem;
-          background: var(--primary);
-          color: var(--on-primary);
-          font-family: var(--font-sans);
-          font-size: 0.875rem;
-          font-weight: 600;
-          border: none;
-          border-radius: 12px;
-          cursor: pointer;
-          transition: all 0.2s ease;
-        }
-
-        .sidebar-cta:hover {
-          background: var(--primary-container);
-          color: var(--on-primary-container);
-          transform: translateY(-1px);
-        }
-
-        .sidebar-nav {
-          display: flex;
-          flex-direction: column;
-          gap: 0.75rem;
-          flex: 1;
-          padding: 0 0.5rem;
-        }
-
-        .sidebar-nav-label {
-          font-size: 0.65rem;
-          font-weight: 600;
-          color: var(--outline);
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
-          padding: 0 0.75rem;
-          margin-bottom: 0.5rem;
-        }
-
-        .nav-item {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-          padding: 0.75rem 1rem;
-          border-radius: 8px;
-          font-size: 0.85rem;
-          font-weight: 500;
-          color: var(--on-surface-variant);
-          cursor: pointer;
-          transition: all 0.15s ease;
-          border: none;
-          text-decoration: none;
-          background: none;
-          font-family: var(--font-sans);
-          width: 100%;
-          text-align: left;
-        }
-
-        .nav-item:hover {
-          background: var(--surface-variant);
-          color: var(--on-surface);
-        }
-
-        .nav-item.nav-item-active {
-          background: var(--primary-container);
-          color: var(--on-primary-container);
-          font-weight: 600;
-        }
-
-        .sidebar-footer {
-          margin-top: auto;
-          padding: 0.75rem 0.5rem 0;
-          border-top: 1px solid var(--border-subtle);
-          display: flex;
-          flex-direction: column;
-          gap: 0.25rem;
-        }
-
-        .sidebar-user {
-          display: flex;
-          align-items: center;
-          gap: 0.625rem;
-          padding: 0.625rem 0.75rem;
-          border-radius: 8px;
-        }
-
-        .user-avatar {
-          width: 32px;
-          height: 32px;
-          border-radius: 8px;
-          background: var(--primary);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-weight: 700;
-          font-size: 0.8rem;
-          color: var(--on-primary);
-          flex-shrink: 0;
-        }
-
-        .user-name {
-          font-size: 0.8rem;
-          font-weight: 600;
-          color: var(--on-surface);
-        }
-
-        .user-email {
-          font-size: 0.7rem;
-          color: var(--outline);
-        }
-
-        .logout-btn {
-          color: var(--on-surface-variant);
-          font-size: 0.8rem;
-          padding: 0.5rem 0.75rem;
-        }
-
-        .logout-btn:hover {
-          color: var(--error);
         }
 
         /* ═══════════════════════════════════

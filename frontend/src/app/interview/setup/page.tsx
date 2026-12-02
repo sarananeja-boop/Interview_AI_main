@@ -1,14 +1,12 @@
 "use client";
 import SettingsModal from "@/app/components/SettingsModal";
-import { getUser, logout } from "@/lib/api";
-
 import ThemeToggle from "../../components/ThemeToggle";
-import Logo from "@/app/components/Logo";
+import AppSidebar from "@/app/components/AppSidebar";
 
 import { useEffect, useState, Suspense, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { getProfile, updateProfile, startInterview, ensureAuth, getActivePersonaId } from "@/lib/api";
+import { getProfile, startInterview, ensureAuth, getActivePersonaId } from "@/lib/api";
 
 function SetupContent() {
   const router = useRouter();
@@ -25,36 +23,6 @@ function SetupContent() {
   const [error, setError] = useState("");
   const gridRef = useRef<HTMLDivElement>(null);
 
-  const [hometown, setHometown] = useState("");
-  const [userState, setUserState] = useState("");
-  const [interests, setInterests] = useState<string[]>([]);
-  const [customInterest, setCustomInterest] = useState("");
-  const INDIAN_STATES = [
-    "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
-    "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka",
-    "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya", "Mizoram",
-    "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu",
-    "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal",
-    "Andaman and Nicobar Islands", "Chandigarh", "Dadra and Nagar Haveli and Daman and Diu",
-    "Delhi", "Jammu and Kashmir", "Ladakh", "Lakshadweep", "Puducherry"
-  ];
-  
-  const CATEGORIES = [
-    { id: "Geopolitics", label: "Geopolitics", icon: "public" },
-    { id: "Finance", label: "Finance", icon: "account_balance" },
-    { id: "Consulting", label: "Consulting", icon: "cases" },
-    { id: "Marketing", label: "Marketing", icon: "campaign" },
-    { id: "Operations", label: "Operations", icon: "conveyor_belt" },
-    { id: "Product Management", label: "Product Management", icon: "inventory_2" },
-    { id: "Data Analytics", label: "Data Analytics", icon: "query_stats" },
-    { id: "Startups", label: "Startups", icon: "rocket_launch" },
-    { id: "Economics", label: "Economics", icon: "trending_up" },
-    { id: "Technology", label: "Technology", icon: "computer" },
-    { id: "Social Impact", label: "Social Impact", icon: "volunteer_activism" },
-    { id: "Public Policy", label: "Public Policy", icon: "gavel" },
-    { id: "Sports", label: "Sports", icon: "sports_cricket" }
-  ];
-
   useEffect(() => {
     async function init() {
       await ensureAuth();
@@ -66,13 +34,9 @@ function SetupContent() {
         setResolvedProfileId(idToLoad);
       }
       if (idToLoad) {
-        getProfile(idToLoad).then(p => {
-          setProfile(p);
-          const pp = (p.parsed_profile as Record<string, unknown>) || {};
-          if (pp.hometown) setHometown(pp.hometown as string);
-          if (pp.state) setUserState(pp.state as string);
-          if (pp.interests) setInterests(pp.interests as string[]);
-        }).catch(() => setError("Failed to load profile"));
+        getProfile(idToLoad)
+          .then((p) => setProfile(p))
+          .catch(() => setError("Failed to load profile"));
       }
     }
     init();
@@ -131,54 +95,7 @@ function SetupContent() {
       <div className="texture-overlay" />
 
       {/* ── Glass Sidebar (Desktop) ── */}
-      <nav className="sidebar">
-        {/* Branding */}
-        <div className="sidebar-header" style={{ marginBottom: "1rem", paddingLeft: "0.5rem" }}>
-          <Logo width={36} height={36} showText={true} />
-        </div>
-
-        {/* New Interview CTA */}
-        <button
-          className="sidebar-cta"
-          onClick={() => router.push("/interview/setup")}
-        >
-          <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>add_circle</span>
-          New Mock Interview
-        </button>
-
-        {/* Navigation */}
-        <div className="sidebar-nav">
-          <div className="sidebar-nav-label">Menu</div>
-          <Link className="nav-item" href="/dashboard">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>space_dashboard</span>
-            Dashboard
-          </Link>
-          <Link className="nav-item" href="/dashboard/news">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>article</span>
-            Daily News
-          </Link>
-          <Link className="nav-item" href="/dashboard/personas">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>folder_shared</span>
-            Personas
-          </Link>
-          <Link className="nav-item nav-item-active" href="/interview/setup">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>psychology</span>
-            New Interview
-          </Link>
-          <Link className="nav-item" href="/dashboard/history">
-            <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>history_edu</span>
-            Interview History
-          </Link>
-        </div>
-
-        {/* Footer */}
-        <div className="sidebar-footer">
-          <button className="nav-item logout-btn" onClick={() => logout()}>
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>logout</span>
-            Logout
-          </button>
-        </div>
-      </nav>
+      <AppSidebar activePage="setup" />
 
       {/* ── Main Content Area ── */}
       <main className="main-content">
@@ -680,141 +597,6 @@ function SetupContent() {
           width: 100vw;
           min-width: 100vw;
           overflow-x: hidden;
-        }
-
-        .sidebar {
-          width: var(--sidebar-width, 260px);
-          height: 100vh;
-          position: fixed;
-          left: 0;
-          top: 0;
-          z-index: 40;
-          display: flex;
-          flex-direction: column;
-          padding: 1.25rem 1rem;
-          background: color-mix(in srgb, var(--on-surface) 3%, transparent);
-          backdrop-filter: blur(24px);
-          -webkit-backdrop-filter: blur(24px);
-          border-right: 1px solid color-mix(in srgb, var(--on-surface) 10%, transparent);
-        }
-
-        .sidebar-header {
-          display: flex;
-          align-items: center;
-          gap: 1rem;
-          padding-left: 0.5rem;
-          margin-bottom: 1.5rem;
-        }
-
-        .sidebar-logo-icon {
-          width: 40px;
-          height: 40px;
-          border-radius: 12px;
-          background: var(--primary-container);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-        }
-
-        .sidebar-brand {
-          font-family: var(--font-display);
-          font-size: 1.15rem;
-          font-weight: 700;
-          color: var(--on-surface);
-          letter-spacing: -0.02em;
-          line-height: 1.2;
-        }
-
-        .sidebar-subtitle {
-          font-size: 0.65rem;
-          font-weight: 600;
-          color: var(--outline);
-          text-transform: uppercase;
-          letter-spacing: 0.1em;
-          margin-top: 2px;
-        }
-
-        .sidebar-cta {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 0.5rem;
-          padding: 0.875rem 1rem;
-          margin: 0 0.5rem 1.5rem;
-          background: var(--primary);
-          color: var(--on-primary);
-          font-family: var(--font-sans);
-          font-size: 0.875rem;
-          font-weight: 600;
-          border: none;
-          border-radius: 12px;
-          cursor: pointer;
-          transition: all 0.2s ease;
-        }
-
-        .sidebar-cta:hover {
-          background: var(--primary-container);
-          color: var(--on-primary-container);
-          transform: translateY(-1px);
-        }
-
-        .sidebar-nav {
-          display: flex;
-          flex-direction: column;
-          gap: 0.75rem;
-          flex: 1;
-          padding: 0 0.5rem;
-        }
-
-        .sidebar-nav-label {
-          font-size: 0.65rem;
-          font-weight: 600;
-          color: var(--outline);
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
-          padding: 0 0.75rem;
-          margin-bottom: 0.5rem;
-        }
-
-        .nav-item {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-          padding: 0.75rem 1rem;
-          border-radius: 8px;
-          font-size: 0.85rem;
-          font-weight: 500;
-          color: var(--on-surface-variant);
-          cursor: pointer;
-          transition: all 0.15s ease;
-          border: none;
-          text-decoration: none;
-          background: none;
-          font-family: var(--font-sans);
-          width: 100%;
-          text-align: left;
-        }
-
-        .nav-item:hover {
-          background: var(--surface-variant);
-          color: var(--on-surface);
-        }
-
-        .nav-item.nav-item-active {
-          background: var(--primary-container);
-          color: var(--on-primary-container);
-          font-weight: 600;
-        }
-
-        .sidebar-footer {
-          margin-top: auto;
-          padding: 1rem 0.5rem;
-          border-top: 1px solid var(--border-subtle);
-        }
-
-        .logout-btn:hover {
-          color: var(--error);
         }
 
         .main-content {

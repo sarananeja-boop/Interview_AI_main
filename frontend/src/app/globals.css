@@ -111,6 +111,31 @@
   --max-width: 1200px;
   --header-height: 64px;
   --sidebar-width: 260px;
+
+  /* Semantic & Legacy Token Aliases */
+  --accent-primary: var(--primary);
+  --accent-success: #16a34a;
+  --accent-info: #0284c7;
+  --accent-warning: #d97706;
+  --accent-danger: var(--error);
+  --bg-primary: var(--background);
+  --bg-secondary: var(--surface-container-low);
+  --bg-glass: var(--surface-variant);
+  --text-primary: var(--on-surface);
+  --text-secondary: var(--on-surface-variant);
+  --gradient-hero: linear-gradient(135deg, var(--primary) 0%, var(--primary-container) 100%);
+  --shadow-layer: var(--shadow-md);
+  --shadow-button: var(--shadow-sm);
+  --shadow-button-hover: var(--shadow-md);
+  --transition-smooth: var(--transition-base);
+  --text-display-lg: 3.5rem;
+  --text-display-lg-mobile: 2.25rem;
+  --text-headline-lg: 1.75rem;
+  --text-headline-md: 1.35rem;
+  --text-body-lg: 1.1rem;
+  --text-body-md: 0.95rem;
+  --text-label-md: 0.85rem;
+  --text-label-caps: 0.7rem;
 }
 
 /* --- Dark Theme (Glass Dark) --- */
@@ -157,6 +182,12 @@
   --shadow-sm: 0 4px 16px rgba(255, 255, 255, 0.06), 0 2px 4px rgba(0, 0, 0, 0.5);
   --shadow-md: 0 8px 32px rgba(255, 255, 255, 0.1), 0 4px 12px rgba(0, 0, 0, 0.6);
   --shadow-lg: 0 12px 48px rgba(255, 255, 255, 0.15), 0 8px 24px rgba(0, 0, 0, 0.7);
+
+  /* Dark-mode Semantic Accent Aliases */
+  --accent-success: #4ade80;
+  --accent-info: #38bdf8;
+  --accent-warning: #fbbf24;
+  --accent-danger: var(--error);
 }
 
 [data-theme="dark"] body {
@@ -498,4 +529,17 @@ a:hover {
 
   .text-4xl { font-size: 2.25rem; }
   .text-3xl { font-size: 1.75rem; }
+}
+
+@media print {
+  .no-print,
+  .app-sidebar {
+    display: none !important;
+  }
+
+  .main-content {
+    margin-left: 0 !important;
+    width: 100% !important;
+    padding: 1rem !important;
+  }
 }
