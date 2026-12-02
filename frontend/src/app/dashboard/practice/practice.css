@@ -1,0 +1,329 @@
+.practice-page.dashboard-layout {
+  display: flex;
+  min-height: 100vh;
+  background: var(--background);
+  color: var(--on-background);
+  width: 100vw;
+  min-width: 100vw;
+  overflow-x: hidden;
+}
+
+.practice-page .main-content {
+  margin-left: var(--sidebar-width, 260px);
+  padding: 2.5rem 3.5rem 5rem;
+  width: calc(100vw - var(--sidebar-width, 260px));
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+}
+
+.practice-page .page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.practice-page .page-title {
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 600;
+  color: var(--on-background);
+  letter-spacing: -0.025em;
+  margin-bottom: 0.25rem;
+}
+
+.practice-page .page-subtitle {
+  font-size: 0.95rem;
+  color: var(--outline);
+}
+
+.practice-page .header-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.practice-page .persona-select {
+  padding: 0.55rem 0.9rem;
+  border-radius: 10px;
+  border: var(--border-subtle);
+  background: var(--surface);
+  color: var(--on-surface);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.practice-page .settings-top-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: var(--border-subtle);
+  background: var(--surface);
+  color: var(--on-surface-variant);
+  cursor: pointer;
+}
+
+/* Progression Ladder Banner */
+.practice-page .tier-banner {
+  background: var(--surface);
+  border: var(--border-subtle);
+  border-radius: 18px;
+  padding: 1.5rem 1.75rem;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.practice-page .tier-top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.practice-page .tier-badge-lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.95rem;
+  border-radius: 999px;
+  background: var(--primary-fixed);
+  color: var(--on-primary-fixed);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.practice-page .tier-steps {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.6rem;
+}
+
+.practice-page .tier-step {
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  border: var(--border-subtle);
+  background: var(--surface-container-low);
+  font-size: 0.76rem;
+  color: var(--on-surface-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.practice-page .tier-step-reached {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  color: var(--on-surface);
+}
+
+.practice-page .tier-step-title {
+  font-weight: 700;
+  color: var(--primary);
+}
+
+/* Drill Selector Cards */
+.practice-page .drill-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+}
+
+.practice-page .drill-tab-card {
+  text-align: left;
+  padding: 1.25rem 1.35rem;
+  border-radius: 16px;
+  border: var(--border-subtle);
+  background: var(--surface);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-family: var(--font-sans);
+}
+
+.practice-page .drill-tab-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.practice-page .drill-tab-active {
+  border: 2px solid var(--primary);
+  background: var(--surface-container-lowest);
+  box-shadow: var(--shadow-md);
+}
+
+.practice-page .drill-tab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.practice-page .drill-tab-title {
+  font-weight: 700;
+  font-size: 1rem;
+  color: var(--on-surface);
+}
+
+.practice-page .drill-tab-desc {
+  font-size: 0.82rem;
+  color: var(--on-surface-variant);
+  line-height: 1.45;
+}
+
+.practice-page .drill-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-container);
+  color: var(--primary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Active Drill Workspace */
+.practice-page .drill-workspace {
+  background: var(--surface);
+  border: var(--border-subtle);
+  border-radius: 18px;
+  padding: 1.75rem;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.practice-page .privacy-banner {
+  padding: 0.8rem 1rem;
+  border-radius: 12px;
+  background: var(--surface-container);
+  border: 1px solid var(--outline-variant);
+  font-size: 0.8rem;
+  color: var(--on-surface-variant);
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  line-height: 1.45;
+}
+
+.practice-page .weakness-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.practice-page .weakness-item {
+  padding: 1rem 1.15rem;
+  border-radius: 12px;
+  border: var(--border-subtle);
+  background: var(--surface-container-low);
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-sans);
+  transition: border-color 0.15s ease;
+}
+
+.practice-page .weakness-item-active {
+  border: 2px solid var(--primary);
+  background: var(--surface-container-lowest);
+}
+
+.practice-page .prompt-box {
+  padding: 1.25rem 1.5rem;
+  border-radius: 14px;
+  background: var(--surface-container);
+  border-left: 4px solid var(--primary);
+}
+
+.practice-page .timer-display {
+  font-family: var(--font-mono);
+  font-size: 2.25rem;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.practice-page .extempore-grid {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.practice-page .extempore-cam {
+  width: 100%;
+  height: 200px;
+  border-radius: 14px;
+  object-fit: cover;
+  background: #0d1411;
+  transform: scaleX(-1);
+}
+
+.practice-page .score-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.85rem;
+}
+
+.practice-page .score-tile {
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  background: var(--surface-container-low);
+  border: var(--border-subtle);
+}
+
+.practice-page .score-tile-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--outline);
+  font-weight: 600;
+}
+
+.practice-page .score-tile-val {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: var(--primary);
+  margin-top: 2px;
+}
+
+.practice-page .chat-bubble {
+  padding: 1rem 1.2rem;
+  border-radius: 14px;
+  line-height: 1.6;
+  font-size: 0.95rem;
+}
+
+.practice-page .chat-bubble-panel {
+  background: var(--surface-container);
+  border-left: 4px solid var(--primary);
+}
+
+.practice-page .chat-bubble-user {
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);
+}
+
+@media (max-width: 900px) {
+  .practice-page .main-content {
+    margin-left: 0;
+    width: 100%;
+    padding: 1.5rem 1.25rem 4rem;
+  }
+
+  .practice-page .drill-tabs,
+  .practice-page .tier-steps,
+  .practice-page .extempore-grid {
+    grid-template-columns: 1fr;
+  }
+}

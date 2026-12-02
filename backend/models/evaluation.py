@@ -13,9 +13,10 @@ class DimensionScore(BaseModel):
 
 class WeakAnswer(BaseModel):
     turn_number: int | None = Field(None, description="The conversation turn number")
+    question: str | None = Field(None, description="The interviewer question being answered")
     original: str = Field(description="The original answer from the candidate")
     issue: str = Field(description="What was wrong or weak about the answer")
-    suggested_rewrite: str = Field(description="A better, more professional way to phrase it")
+    suggested_rewrite: str = Field(description="A concrete 9/10 rewrite grounded in the candidate's own profile")
 
 class Strength(BaseModel):
     turn_number: int | None = Field(None, description="The conversation turn number")

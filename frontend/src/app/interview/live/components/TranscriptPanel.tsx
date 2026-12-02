@@ -7,6 +7,7 @@ interface TranscriptPanelProps {
   messages: Message[];
   input: string;
   transcript: string;
+  streamingReply?: string;
   sending: boolean;
   isComplete: boolean;
   canRetry: boolean;
@@ -21,6 +22,7 @@ export default function TranscriptPanel({
   messages,
   input,
   transcript,
+  streamingReply,
   sending,
   isComplete,
   canRetry,
@@ -125,14 +127,21 @@ export default function TranscriptPanel({
               </div>
               <span className="msg-name">Mentor</span>
             </div>
-            <p
-              className="ai-msg-text"
-              style={{ display: "flex", alignItems: "center", gap: 4 }}
-            >
-              <span className="bounce-dot" />
-              <span className="bounce-dot" style={{ animationDelay: "0.2s" }} />
-              <span className="bounce-dot" style={{ animationDelay: "0.4s" }} />
-            </p>
+            {streamingReply ? (
+              <p className="ai-msg-text">
+                {streamingReply}
+                <span className="typing-cursor" />
+              </p>
+            ) : (
+              <p
+                className="ai-msg-text"
+                style={{ display: "flex", alignItems: "center", gap: 4 }}
+              >
+                <span className="bounce-dot" />
+                <span className="bounce-dot" style={{ animationDelay: "0.2s" }} />
+                <span className="bounce-dot" style={{ animationDelay: "0.4s" }} />
+              </p>
+            )}
           </div>
         )}
 

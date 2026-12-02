@@ -79,6 +79,14 @@ class InterviewMemory:
         self._current_affairs_depth: dict[str, int] = {}  # topic -> number of follow-ups done
         self.interest_performance: dict[str, str] = {}  # interest -> "strong"/"weak"
 
+        # Phase 3: Cross-session progression, speech delivery, and anti-bluff tracking
+        self.tier: int = 1
+        self.tier_label: str = "Tier 1 · Baseline"
+        self.cross_session_context: dict = {}
+        self.speech_turn_metrics: list[dict] = []
+        self.bluff_flags: list[dict] = []
+        self.interviewer_turn_index: int = 0
+
     def add_turn(self, role: str, content: str, metadata: dict | None = None) -> int:
         """Add a conversation turn and return the turn number."""
         self.turn_count += 1
@@ -175,6 +183,27 @@ class InterviewMemory:
         """Check if the interview is complete (only true if LLM outputs [TERMINATE])."""
         return self.current_stage == "completed"
 
+    def record_speech_metrics(self, metrics: dict):
+        """Record per-turn speech delivery analytics."""
+        if not metrics:
+            return
+        entry = dict(metrics)
+        entry["turn_number"] = self.turn_count
+        self.speech_turn_metrics.append(entry)
+
+    def add_bluff_flag(self, description: str, turn_number: int | None = None):
+        """Record a suspected bluff detected by the async claim extractor."""
+        self.bluff_flags.append({
+            "turn": turn_number or self.turn_count,
+            "description": description,
+        })
+        self.pressure_level = min(1.0, self.pressure_level + 0.1)
+
+    def get_aggregated_speech_metrics(self) -> dict:
+        """Compute session-wide speech delivery analytics (WPM, fillers, hedging, rambles)."""
+        from core.speech_analytics import aggregate_session_speech_metrics
+        return aggregate_session_speech_metrics(self.speech_turn_metrics)
+
     def record_vision_metrics(self, metrics: dict):
         """Record a snapshot of vision metrics from the frontend telemetry loop."""
         if not metrics: return
@@ -257,6 +286,10 @@ class InterviewMemory:
             "interests": getattr(self, "interests", []),
             "covered_interest_topics": getattr(self, "_covered_interest_topics", []),
             "current_affairs_depth": getattr(self, "_current_affairs_depth", {}),
+            "tier": getattr(self, "tier", 1),
+            "tier_label": getattr(self, "tier_label", "Tier 1 · Baseline"),
+            "bluff_flags": getattr(self, "bluff_flags", []),
+            "speech_analytics": self.get_aggregated_speech_metrics(),
         }
 
     def track_category(self, category: str):
@@ -329,6 +362,13 @@ class InterviewMemory:
             "_covered_interest_topics": getattr(self, "_covered_interest_topics", []),
             "_current_affairs_depth": getattr(self, "_current_affairs_depth", {}),
             "interest_performance": getattr(self, "interest_performance", {}),
+            "tier": getattr(self, "tier", 1),
+            "tier_label": getattr(self, "tier_label", "Tier 1 · Baseline"),
+            "cross_session_context": getattr(self, "cross_session_context", {}),
+            "speech_turn_metrics": getattr(self, "speech_turn_metrics", []),
+            "speech_analytics": self.get_aggregated_speech_metrics(),
+            "bluff_flags": getattr(self, "bluff_flags", []),
+            "interviewer_turn_index": getattr(self, "interviewer_turn_index", 0),
         }
 
     @classmethod
@@ -361,6 +401,12 @@ class InterviewMemory:
         mem._covered_interest_topics = data.get("_covered_interest_topics", [])
         mem._current_affairs_depth = data.get("_current_affairs_depth", {})
         mem.interest_performance = data.get("interest_performance", {})
+        mem.tier = int(data.get("tier", 1) or 1)
+        mem.tier_label = data.get("tier_label", f"Tier {mem.tier}")
+        mem.cross_session_context = data.get("cross_session_context", {})
+        mem.speech_turn_metrics = data.get("speech_turn_metrics", [])
+        mem.bluff_flags = data.get("bluff_flags", [])
+        mem.interviewer_turn_index = int(data.get("interviewer_turn_index", 0) or 0)
         return mem
 
 

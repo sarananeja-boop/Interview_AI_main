@@ -46,7 +46,7 @@ DEEPGRAM_PARAMS = {
     "encoding": "linear16",
     "sample_rate": "16000",
     "channels": "1",
-    "filler_words": "false",
+    "filler_words": "true",
 }
 
 COMMON_BOOSTS = (

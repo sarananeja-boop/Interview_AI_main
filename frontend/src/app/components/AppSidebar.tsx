@@ -10,6 +10,7 @@ import "./app-sidebar.css";
 export type SidebarPageKey =
   | "dashboard"
   | "news"
+  | "practice"
   | "personas"
   | "setup"
   | "history"
@@ -76,6 +77,15 @@ export default function AppSidebar({
             article
           </span>
           Daily News
+        </Link>
+        <Link
+          className={`nav-item ${activePage === "practice" ? "nav-item-active" : ""}`}
+          href="/dashboard/practice"
+        >
+          <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>
+            fitness_center
+          </span>
+          Practice Drills
         </Link>
         <Link
           className={`nav-item ${activePage === "personas" ? "nav-item-active" : ""}`}

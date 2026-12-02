@@ -1,0 +1,168 @@
+"""Phase 3 backend tests: progression ladder, speech analytics, streaming splitter, and drills."""
+
+import asyncio
+import os
+import subprocess
+import sys
+import tempfile
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from api.drills import _detect_profile_defense_mode
+from api.stt_proxy import DEEPGRAM_PARAMS
+from core.llm_provider import iter_sentences
+from core.progression_engine import (
+    build_tier_prompt_block,
+    compute_next_tier,
+    select_panelist_voice,
+)
+from core.speech_analytics import (
+    aggregate_session_speech_metrics,
+    analyze_turn_speech,
+)
+
+
+def test_speech_analytics_wpm_fillers_hedging_ramble_and_honesty():
+    # Ideal pace + fillers + self-doubt hedging
+    sample = (
+        "Umm, basically I might be wrong, but I think our quarterly revenue grew "
+        "by twenty percent, you know, after we rebuilt the onboarding funnel."
+    )
+    res = analyze_turn_speech(sample, duration_seconds=11.0)
+    assert res["word_count"] >= 20
+    assert res["wpm"] is not None and 105 <= res["wpm"] <= 165
+    assert res["filler_count"] >= 3  # um, basically, you know
+    assert "um" in res["filler_breakdown"]
+    assert res["hedging_count"] >= 1
+    assert "i might be wrong" in res["hedging_phrases"]
+    assert res["ramble_flag"] is False
+
+    # Graceful "I don't know" detection
+    honest = "Honestly, I don't recall the exact repo rate figure right now, but I would verify it before deciding."
+    honest_res = analyze_turn_speech(honest, duration_seconds=7.0)
+    assert honest_res["graceful_unknown"] is True
+
+    # Ramble flag (>200 words)
+    rambling = " ".join(["revenue"] * 210)
+    ramble_res = analyze_turn_speech(rambling, duration_seconds=90.0)
+    assert ramble_res["ramble_flag"] is True
+
+    # Session aggregation
+    agg = aggregate_session_speech_metrics([res, honest_res, ramble_res])
+    assert agg["turns_measured"] == 3
+    assert agg["ramble_turns"] == 1
+    assert agg["graceful_unknown_count"] == 1
+    assert agg["total_fillers"] >= 3
+    assert agg["avg_wpm"] is not None
+
+
+def test_deepgram_filler_words_enabled():
+    assert DEEPGRAM_PARAMS["filler_words"] == "true"
+
+
+def test_five_tier_earned_progression_and_multi_panelist_voices():
+    # Incomplete session (<4 answers) never promotes even with high score
+    assert compute_next_tier(1, completed_sessions=1, latest_overall_score=8.5, candidate_turn_count=2) == 1
+    # Tier 1 -> 2 requires >= 6.0 and >= 1 session
+    assert compute_next_tier(1, completed_sessions=1, latest_overall_score=5.9, candidate_turn_count=6) == 1
+    assert compute_next_tier(1, completed_sessions=1, latest_overall_score=6.2, candidate_turn_count=6) == 2
+    # Tier 2 -> 3 requires >= 6.8 and >= 2 sessions
+    assert compute_next_tier(2, completed_sessions=2, latest_overall_score=7.0, candidate_turn_count=6) == 3
+    # Tier 3 -> 4 requires >= 7.4 and >= 3 sessions
+    assert compute_next_tier(3, completed_sessions=3, latest_overall_score=7.5, candidate_turn_count=6) == 4
+    # Tier 4 -> 5 requires >= 8.0 and >= 4 sessions
+    assert compute_next_tier(4, completed_sessions=4, latest_overall_score=8.2, candidate_turn_count=6) == 5
+    # Caps cleanly at Tier 5
+    assert compute_next_tier(5, completed_sessions=10, latest_overall_score=9.5, candidate_turn_count=8) == 5
+
+    # Tier 1-4 returns None voice override; Tier 5 alternates two distinct Aura voices
+    assert select_panelist_voice(3, 0) == (None, None)
+    r0, v0 = select_panelist_voice(5, 0)
+    r1, v1 = select_panelist_voice(5, 1)
+    assert r0 != r1
+    assert v0 != v1
+    assert v0.startswith("aura-") and v1.startswith("aura-")
+
+    # Tier 3+ prompt includes Cold Open mandate + anti-repetition + carry-forward
+    block = build_tier_prompt_block({
+        "tier": 3,
+        "tier_name": "Deep Probe (Cold Open)",
+        "cold_open": True,
+        "weakest_dimensions": ["answer_precision", "technical_depth"],
+        "carry_forward_weaknesses": [
+            {"question": "Explain WACC.", "issue": "Bluffed formula"}
+        ],
+        "recent_question_summaries": ["Walk me through your B.Tech final project."],
+    })
+    assert "COLD OPEN MANDATE" in block
+    assert "Explain WACC." in block
+    assert "DO NOT REPEAT THESE" in block
+    assert "ANTI-BLUFF RULE" in block
+
+
+@pytest.mark.asyncio
+async def test_iter_sentences_preserves_abbreviations_and_splits_cleanly():
+    async def fake_tokens():
+        chunks = [
+            "Prof. Sharma here, ",
+            "let us skip the basics and dive into your project. ",
+            "How did you measure ROI? ",
+            "Give me exact numbers.",
+        ]
+        for c in chunks:
+            yield c
+
+    sentences = [s async for s in iter_sentences(fake_tokens())]
+    assert len(sentences) == 3
+    assert sentences[0].startswith("Prof. Sharma here")
+    assert sentences[1] == "How did you measure ROI?"
+    assert sentences[2] == "Give me exact numbers."
+
+
+def test_profile_defense_mode_auto_routing():
+    experienced_profile = {
+        "education": [{"degree": "B.Tech", "field": "CS", "year": "2021", "score": "8.4"}],
+        "work_experience": [
+            {"role": "Product Analyst", "company": "Razorpay", "duration": "2022 - 2025"}
+        ],
+    }
+    mode_exp = _detect_profile_defense_mode(experienced_profile)
+    assert mode_exp["mode"] == "work_ex_business_model"
+    assert "Razorpay" in mode_exp["subtitle"]
+
+    fresher_low_acad_profile = {
+        "education": [{"degree": "B.Com", "field": "Commerce", "year": "2023", "score": "58%"}],
+        "work_experience": [],
+    }
+    mode_fresh = _detect_profile_defense_mode(fresher_low_acad_profile)
+    assert mode_fresh["mode"] == "fresher_gap_acads"
+    assert "Low Acads" in mode_fresh["badges"]
+
+
+def test_phase3_alembic_upgrade_on_fresh_sqlite():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = os.path.join(tmpdir, "fresh_phase3.db")
+        env = dict(os.environ)
+        env["ALEMBIC_DATABASE_URL"] = f"sqlite+aiosqlite:///{db_path}"
+        env["DATABASE_URL"] = f"sqlite+aiosqlite:///{db_path}"
+        backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        alembic_bin = os.path.abspath(os.path.join(backend_dir, "..", "venv", "bin", "alembic"))
+        proc = subprocess.run(
+            [alembic_bin, "upgrade", "head"],
+            cwd=backend_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"alembic upgrade failed: {proc.stderr}"
+        import sqlite3
+
+        conn = sqlite3.connect(db_path)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        conn.close()
+        assert "candidate_skill_state" in tables
+        assert "asked_question_history" in tables
+        assert "drill_attempts" in tables

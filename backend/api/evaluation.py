@@ -12,6 +12,11 @@ from sqlalchemy.exc import IntegrityError
 from db.database import get_db
 from db.tables import User, Interview, Profile, Evaluation
 from api.auth import get_current_user
+from core.progression_engine import (
+    get_or_create_skill_state,
+    serialize_skill_state,
+    update_skill_state_from_evaluation,
+)
 from core.rate_limit import limiter
 from core.scoring_engine import evaluate_interview
 
@@ -59,9 +64,13 @@ async def get_evaluation(
                 await db.delete(existing_eval)
                 await db.commit()
             else:
+                skill_state = serialize_skill_state(
+                    await get_or_create_skill_state(db, interview.profile_id, user.id)
+                )
                 return {
                     "id": existing_eval.id,
                     "interview_id": interview_id,
+                    "profile_id": interview.profile_id,
                     "dimension_scores": existing_eval.dimension_scores,
                     "overall_score": existing_eval.overall_score,
                     "overall_assessment": existing_eval.overall_assessment or "",
@@ -73,6 +82,7 @@ async def get_evaluation(
                     "high_risk_areas": existing_eval.high_risk_areas or [],
                     "behavioral_metrics": interview.behavioral_metrics or {},
                     "conversation_log": interview.conversation_log or [],
+                    "skill_state": skill_state,
                     "created_at": str(existing_eval.created_at),
                 }
 
@@ -133,8 +143,17 @@ async def get_evaluation(
             candidate_potential=eval_data.get("candidate_potential", ""),
             high_risk_areas=eval_data.get("high_risk_areas", []),
         )
+        skill_state = None
         try:
             db.add(evaluation)
+            skill_state = await update_skill_state_from_evaluation(
+                db=db,
+                profile_id=interview.profile_id,
+                user_id=user.id,
+                interview_id=interview_id,
+                eval_data=eval_data,
+                conversation_log=interview.conversation_log or [],
+            )
             await db.commit()
         except IntegrityError:
             await db.rollback()
@@ -146,6 +165,7 @@ async def get_evaluation(
                 return {
                     "id": existing.id,
                     "interview_id": interview_id,
+                    "profile_id": interview.profile_id,
                     "dimension_scores": existing.dimension_scores,
                     "overall_score": existing.overall_score,
                     "overall_assessment": existing.overall_assessment or "",
@@ -163,8 +183,10 @@ async def get_evaluation(
         return {
             "id": evaluation.id,
             "interview_id": interview_id,
+            "profile_id": interview.profile_id,
             **eval_data,
             "behavioral_metrics": interview.behavioral_metrics or {},
             "conversation_log": interview.conversation_log or [],
+            "skill_state": skill_state,
             "created_at": str(evaluation.created_at),
         }

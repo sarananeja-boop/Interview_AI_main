@@ -17,6 +17,7 @@ class InterviewStartRequest(BaseModel):
 
 class InterviewRespondRequest(BaseModel):
     answer: str = Field(..., min_length=1, max_length=8000, description="Candidate's answer text")
+    duration_seconds: float | None = Field(default=None, ge=0, le=600, description="Optional speaking duration in seconds")
 
 
 class ConversationTurn(BaseModel):

@@ -4,9 +4,11 @@ Handles interview lifecycle: start, respond, get state, end.
 """
 
 import asyncio
+import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +17,7 @@ from db.tables import User, Profile, Interview, Evaluation
 from api.auth import get_current_user
 from api.stt_proxy import evict_interview_keywords
 from core.interview_engine import interview_engine
+from core.progression_engine import load_cross_session_context, record_asked_questions
 from core.rate_limit import limiter
 from models.interview import (
     InterviewStartRequest, 
@@ -58,6 +61,9 @@ async def start_interview(
     if not profile_record:
         raise HTTPException(status_code=404, detail="Profile not found")
 
+    # Load cross-session progression state & previously asked questions BEFORE LLM call
+    cross_session_ctx = await load_cross_session_context(db, data.profile_id, user.id)
+
     # Create interview record
     interview = Interview(
         user_id=user.id,
@@ -65,7 +71,11 @@ async def start_interview(
         status="active",
         interview_type=data.interview_type,
         target_iim=data.target_iim,
-        panel_config={"persona": data.persona},
+        panel_config={
+            "persona": data.persona,
+            "tier": cross_session_ctx.get("tier", 1),
+            "tier_label": cross_session_ctx.get("tier_label", "Tier 1 · Baseline"),
+        },
         started_at=datetime.now(timezone.utc),
     )
     db.add(interview)
@@ -90,6 +100,7 @@ async def start_interview(
                 interview_id=interview.id,
                 profile=profile_data,
                 persona_key=data.persona,
+                cross_session_context=cross_session_ctx,
             ),
             timeout=90.0,
         )
@@ -113,9 +124,17 @@ async def start_interview(
             raise HTTPException(status_code=429, detail="The AI service is temporarily busy. Please wait 30 seconds and try again.")
         raise HTTPException(status_code=500, detail="An internal error occurred while starting the interview.")
 
-    # Persist session state to DB for crash recovery
+    # Persist session state & asked-question history to DB
     from core.memory_engine import persist_session
     await persist_session(interview.id, db=db)
+    await record_asked_questions(
+        db=db,
+        profile_id=data.profile_id,
+        interview_id=interview.id,
+        question_ids=response.pop("newly_asked_ids", []),
+        interviewer_text=response.get("interviewer_message", ""),
+        category=response.get("current_stage"),
+    )
 
     return {
         "interview_id": interview.id,
@@ -160,6 +179,7 @@ async def respond_to_interviewer(
                 interview_id=interview_id,
                 candidate_answer=data.answer,
                 persona_key=persona_key,
+                duration_seconds=data.duration_seconds,
             ),
             timeout=90.0,  # 90 second hard limit
         )
@@ -175,9 +195,17 @@ async def respond_to_interviewer(
         logging.error(f"Interview engine error: {str(e)}")
         raise HTTPException(status_code=500, detail="An internal error occurred while processing the response.")
 
-    # Persist session state to DB for crash recovery
+    # Persist session state & asked-question history to DB for crash recovery & anti-repetition
     from core.memory_engine import persist_session
     await persist_session(interview_id, db=db)
+    await record_asked_questions(
+        db=db,
+        profile_id=interview.profile_id,
+        interview_id=interview_id,
+        question_ids=response.pop("newly_asked_ids", []),
+        interviewer_text=response.get("interviewer_message", ""),
+        category=response.get("current_stage"),
+    )
 
     # If interview is complete, update the record
     if response.get("is_complete"):
@@ -189,6 +217,87 @@ async def respond_to_interviewer(
             interview.conversation_log = state.get("conversation_log", [])
 
     return response
+
+
+@router.post("/{interview_id}/respond/stream")
+@limiter.limit("30/minute")
+async def respond_to_interviewer_stream(
+    request: Request,
+    interview_id: str,
+    data: InterviewRespondRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Low-latency SSE streaming response endpoint.
+    Streams interviewer sentences as `event: sentence` for immediate queued TTS,
+    followed by `event: done` carrying the complete turn payload.
+    """
+    result = await db.execute(
+        select(Interview).where(Interview.id == interview_id, Interview.user_id == user.id)
+    )
+    interview = result.scalar_one_or_none()
+    if not interview:
+        raise HTTPException(status_code=404, detail="Interview not found")
+    if interview.status != "active":
+        raise HTTPException(status_code=400, detail="Interview is not active")
+
+    await _ensure_active_memory(interview_id, db)
+    persona_key = (interview.panel_config or {}).get("persona", "skeptic")
+    profile_id = interview.profile_id
+
+    async def event_generator():
+        final_payload = None
+        try:
+            async for item in interview_engine.stream_response(
+                interview_id=interview_id,
+                candidate_answer=data.answer,
+                persona_key=persona_key,
+                duration_seconds=data.duration_seconds,
+            ):
+                ev = item["event"]
+                payload = item["data"]
+                if ev == "done":
+                    final_payload = dict(payload)
+                    newly_asked = final_payload.pop("newly_asked_ids", [])
+                    # Persist updated session & asked history cleanly in a fresh DB session
+                    from db import async_session
+                    from core.memory_engine import persist_session
+                    async with async_session() as persist_db:
+                        await persist_session(interview_id, db=persist_db)
+                        await record_asked_questions(
+                            db=persist_db,
+                            profile_id=profile_id,
+                            interview_id=interview_id,
+                            question_ids=newly_asked,
+                            interviewer_text=final_payload.get("interviewer_message", ""),
+                            category=final_payload.get("current_stage"),
+                        )
+                        if final_payload.get("is_complete"):
+                            res_i = await persist_db.execute(
+                                select(Interview).where(Interview.id == interview_id)
+                            )
+                            rec = res_i.scalar_one_or_none()
+                            if rec:
+                                rec.status = "completed"
+                                rec.ended_at = datetime.now(timezone.utc)
+                                st = interview_engine.get_interview_state(interview_id)
+                                if st:
+                                    rec.conversation_log = st.get("conversation_log", [])
+                        await persist_db.commit()
+                    yield f"event: done\ndata: {json.dumps(final_payload)}\n\n"
+                else:
+                    yield f"event: {ev}\ndata: {json.dumps(payload)}\n\n"
+        except Exception as exc:
+            import logging
+            logging.error(f"Stream interview response error: {exc}")
+            yield f"event: error\ndata: {json.dumps({'detail': 'Stream interrupted'})}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/user/history")
@@ -305,9 +414,13 @@ async def end_interview(
         "contradictions": final_state.get("contradictions", []),
         "weak_answers": final_state.get("weak_answers", []),
         "strong_answers": final_state.get("strong_answers", []),
+        "bluff_flags": final_state.get("bluff_flags", []),
         "pressure_level": final_state.get("pressure_level", 0.5),
     }
-    interview.behavioral_metrics = final_state.get("vision_summary", {})
+    behavioral = dict(final_state.get("vision_summary") or {})
+    if final_state.get("speech_analytics"):
+        behavioral["speech_analytics"] = final_state["speech_analytics"]
+    interview.behavioral_metrics = behavioral
     evict_interview_keywords(interview_id)
 
     return {

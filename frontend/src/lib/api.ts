@@ -227,17 +227,103 @@ export async function startInterview(
 
 export async function respondToInterviewer(
   interviewId: string,
-  answer: string
+  answer: string,
+  durationSeconds?: number | null
 ) {
+  const payload: Record<string, unknown> = { answer };
+  if (typeof durationSeconds === "number" && durationSeconds > 0) {
+    payload.duration_seconds = Number(durationSeconds.toFixed(1));
+  }
   const res = await apiFetch(`/api/interview/${interviewId}/respond`, {
     method: "POST",
-    body: JSON.stringify({ answer }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
     const data = await res.json();
     throw new Error(data.detail || "Failed to process response");
   }
   return res.json();
+}
+
+export async function respondToInterviewerStream(
+  interviewId: string,
+  answer: string,
+  options: {
+    durationSeconds?: number | null;
+    onSentence?: (sentence: string, index: number, voiceId?: string | null) => void;
+  } = {}
+) {
+  const payload: Record<string, unknown> = { answer };
+  if (typeof options.durationSeconds === "number" && options.durationSeconds > 0) {
+    payload.duration_seconds = Number(options.durationSeconds.toFixed(1));
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 90_000);
+
+  try {
+    const res = await fetch(`${API_BASE}/api/interview/${interviewId}/respond/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      credentials: "include",
+      signal: controller.signal,
+    });
+
+    if (res.status === 401) {
+      if (typeof window !== "undefined" && !window.location.pathname.includes("/login")) {
+        localStorage.removeItem("user");
+        window.location.href = "/login";
+      }
+      throw new Error("Session expired");
+    }
+
+    if (!res.ok || !res.body) {
+      throw new Error(`Stream unavailable (${res.status})`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let finalPayload: any = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const blocks = buffer.split("\n\n");
+      buffer = blocks.pop() || "";
+
+      for (const block of blocks) {
+        let eventName = "message";
+        let dataLine = "";
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataLine += line.slice(5).trim();
+          }
+        }
+        if (!dataLine) continue;
+        const parsed = JSON.parse(dataLine);
+        if (eventName === "sentence" && parsed.text) {
+          options.onSentence?.(parsed.text, parsed.index ?? 0, parsed.voice_id ?? null);
+        } else if (eventName === "done") {
+          finalPayload = parsed;
+        } else if (eventName === "error") {
+          throw new Error(parsed.detail || "Stream error");
+        }
+      }
+    }
+
+    if (!finalPayload) {
+      throw new Error("Stream closed before completion");
+    }
+    return finalPayload;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 export async function endInterview(interviewId: string) {
@@ -427,6 +513,100 @@ export async function analyzeStory(title: string, summary: string, category: str
   if (!res.ok) {
     const data = await res.json();
     throw new Error(data.detail || "Failed to analyze story");
+  }
+  return res.json();
+}
+
+// ============ Practice Drills & Progression ============
+
+export async function getDrillsOverview(profileId?: string | null) {
+  const qs = profileId ? `?profile_id=${encodeURIComponent(profileId)}` : "";
+  const res = await apiFetch(`/api/drills/overview${qs}`);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.detail || "Failed to load practice drills overview");
+  }
+  return res.json();
+}
+
+export async function evaluateRedemptionDrill(payload: {
+  profile_id: string;
+  interview_id?: string | null;
+  turn_number?: number | null;
+  question: string;
+  original_answer?: string;
+  prior_issue?: string;
+  new_answer: string;
+  duration_seconds?: number | null;
+}) {
+  const res = await apiFetch("/api/drills/redemption/evaluate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.detail || "Failed to evaluate redemption attempt");
+  }
+  return res.json();
+}
+
+export async function getExtemporeTopic(profileId?: string | null, style: string = "fms") {
+  const res = await apiFetch("/api/drills/extempore/topic", {
+    method: "POST",
+    body: JSON.stringify({ profile_id: profileId || null, style }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.detail || "Failed to generate extempore topic");
+  }
+  return res.json();
+}
+
+export async function evaluateExtemporeDrill(payload: {
+  profile_id?: string | null;
+  topic: string;
+  transcript: string;
+  duration_seconds: number;
+  eye_contact_pct?: number | null;
+  posture_pct?: number | null;
+}) {
+  const res = await apiFetch("/api/drills/extempore/evaluate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.detail || "Failed to evaluate extempore");
+  }
+  return res.json();
+}
+
+export async function startProfileDefenseDrill(profileId: string) {
+  const res = await apiFetch("/api/drills/profile-defense/start", {
+    method: "POST",
+    body: JSON.stringify({ profile_id: profileId }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.detail || "Failed to start profile defense drill");
+  }
+  return res.json();
+}
+
+export async function respondProfileDefenseDrill(payload: {
+  profile_id: string;
+  focus_mode: string;
+  history: { role: string; content: string }[];
+  answer: string;
+  duration_seconds?: number | null;
+}) {
+  const res = await apiFetch("/api/drills/profile-defense/respond", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.detail || "Failed to submit profile defense turn");
   }
   return res.json();
 }

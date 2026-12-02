@@ -197,7 +197,7 @@ def test_alembic_upgrade_head_on_fresh_sqlite_db(tmp_path: Path):
     ver = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     conn.close()
 
-    assert ver == "a8c4e91f02b3"
+    assert ver == "b3f9d4c21e01"
     assert "persona_name" in prof_cols
     assert "high_risk_areas" in eval_cols
 

@@ -6,8 +6,10 @@ import {
   ensureAuth,
   getInterview,
   respondToInterviewer,
+  respondToInterviewerStream,
   sendTelemetry,
 } from "@/lib/api";
+import { saveLocalTurnAudio } from "@/lib/localAudioStore";
 import { Message } from "../types";
 import { useVisionTelemetry } from "./useVisionTelemetry";
 import { useVoicePipeline } from "./useVoicePipeline";
@@ -24,14 +26,16 @@ export function useInterviewSession(interviewId: string | null) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [streamingReply, setStreamingReply] = useState("");
   const [loadingText, setLoadingText] = useState("");
   const [pressureLevel, setPressureLevel] = useState(0.3);
   const [currentStage, setCurrentStage] = useState("warmup");
+  const [tierLabel, setTierLabel] = useState("Tier 1 · Baseline");
   const [isComplete, setIsComplete] = useState(false);
   const [contradictions, setContradictions] = useState(0);
   const [weakAnswers, setWeakAnswers] = useState(0);
   const [turnCount, setTurnCount] = useState(0);
-  const [countdown, setCountdown] = useState(1200); // 20 minutes
+  const [countdown, setCountdown] = useState(1200);
   const [respondError, setRespondError] = useState(false);
 
   const isCompleteRef = useRef(false);
@@ -63,10 +67,11 @@ export function useInterviewSession(interviewId: string | null) {
 
   const handleInputChange = useCallback(
     (value: string) => {
+      if (value.trim()) voice.markTurnInputStarted();
       setInput(value);
       voice.transcriptRef.current = value;
     },
-    [voice.transcriptRef]
+    [voice]
   );
 
   const handleEnd = useCallback(async () => {
@@ -104,7 +109,6 @@ export function useInterviewSession(interviewId: string | null) {
     handleEndRef.current = handleEnd;
   }, [handleEnd]);
 
-  // Countdown timer
   useEffect(() => {
     if (isComplete) return;
     const timer = setInterval(() => {
@@ -119,7 +123,6 @@ export function useInterviewSession(interviewId: string | null) {
     return () => clearInterval(timer);
   }, [isComplete]);
 
-  // Warn before accidental tab close while active
   useEffect(() => {
     if (isComplete) return;
     const handler = (e: BeforeUnloadEvent) => {
@@ -130,7 +133,6 @@ export function useInterviewSession(interviewId: string | null) {
     return () => window.removeEventListener("beforeunload", handler);
   }, [isComplete]);
 
-  // Rotating status text while waiting on LLM response
   useEffect(() => {
     if (!sending) return;
     let i = 0;
@@ -142,7 +144,6 @@ export function useInterviewSession(interviewId: string | null) {
     return () => clearInterval(interval);
   }, [sending]);
 
-  // Load initial interview transcript + auto-speak latest prompt
   useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     let isMounted = true;
@@ -155,6 +156,10 @@ export function useInterviewSession(interviewId: string | null) {
       try {
         const data = await getInterview(interviewId);
         if (!isMounted) return;
+
+        if (data.tier_label) {
+          setTierLabel(data.tier_label);
+        }
 
         if (data.conversation_log?.length > 0) {
           const mapped: Message[] = data.conversation_log.map(
@@ -180,8 +185,14 @@ export function useInterviewSession(interviewId: string | null) {
             .reverse()
             .find((m) => m.role === "interviewer");
           if (lastInterviewer) {
+            const meta = (
+              data.conversation_log[data.conversation_log.length - 1] as Record<
+                string,
+                any
+              >
+            )?.metadata;
             timeoutId = setTimeout(
-              () => voice.speakRef.current(lastInterviewer.content),
+              () => voice.speakRef.current(lastInterviewer.content, meta?.voice_id),
               500
             );
           }
@@ -198,7 +209,6 @@ export function useInterviewSession(interviewId: string | null) {
     };
   }, [interviewId, voice.speakRef]);
 
-  // 4-second live telemetry & interjection loop
   useEffect(() => {
     if ((!voice.isListening && !vision.webcamActive) || !interviewId) return;
 
@@ -261,10 +271,20 @@ export function useInterviewSession(interviewId: string | null) {
     if (!input.trim() || sending || isComplete || !interviewId) return;
 
     const answer = input.trim();
+    const durationSeconds = voice.getTurnDurationSeconds();
+    const candidateTurnNumber = turnCount + 1;
+
     setInput("");
-    voice.resetTurnTranscript();
     setSending(true);
+    setStreamingReply("");
+
+    // Stop mic & capture local-only replay clip strictly on-device (never uploaded)
     voice.stopSTT();
+    const localAudioClip = await voice.finalizeLocalClip();
+    if (localAudioClip && localAudioClip.size > 0) {
+      void saveLocalTurnAudio(interviewId, candidateTurnNumber, localAudioClip);
+    }
+    voice.resetTurnTranscript();
 
     setMessages((prev) => [
       ...prev,
@@ -272,6 +292,7 @@ export function useInterviewSession(interviewId: string | null) {
         role: "candidate",
         content: answer,
         stage: currentStage,
+        turnNumber: candidateTurnNumber,
         timestamp: new Date().toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
@@ -304,8 +325,27 @@ export function useInterviewSession(interviewId: string | null) {
       }
 
       setRespondError(false);
-      const response = await respondToInterviewer(interviewId, answer);
+      voice.stopAllAudio();
 
+      let streamedAnySentence = false;
+      let response: any;
+      try {
+        response = await respondToInterviewerStream(interviewId, answer, {
+          durationSeconds,
+          onSentence: (sentence, _index, voiceId) => {
+            streamedAnySentence = true;
+            setStreamingReply((prev) => (prev ? `${prev} ${sentence}` : sentence));
+            voice.enqueueSentence(sentence, voiceId);
+          },
+        });
+      } catch (streamErr) {
+        if (streamedAnySentence) throw streamErr;
+        console.warn("Streaming endpoint unavailable, falling back to JSON respond:", streamErr);
+        response = await respondToInterviewer(interviewId, answer, durationSeconds);
+        voice.speak(response.interviewer_message, response.voice_id);
+      }
+
+      setStreamingReply("");
       setMessages((prev) => [
         ...prev,
         {
@@ -320,9 +360,8 @@ export function useInterviewSession(interviewId: string | null) {
         },
       ]);
 
-      voice.speak(response.interviewer_message);
       lastAnswerRef.current = "";
-
+      if (response.tier_label) setTierLabel(response.tier_label);
       setPressureLevel((prev) => response.pressure_level ?? prev);
       setCurrentStage((prev) => response.current_stage ?? prev);
       setTurnCount((prev) => response.turn_number ?? prev);
@@ -335,6 +374,7 @@ export function useInterviewSession(interviewId: string | null) {
         handleEnd();
       }
     } catch (err) {
+      setStreamingReply("");
       console.warn("respond error:", err instanceof Error ? err.message : err);
       const isTimeout =
         err instanceof Error &&
@@ -354,7 +394,17 @@ export function useInterviewSession(interviewId: string | null) {
     } finally {
       setSending(false);
     }
-  }, [currentStage, handleEnd, input, interviewId, isComplete, sending, vision, voice]);
+  }, [
+    currentStage,
+    handleEnd,
+    input,
+    interviewId,
+    isComplete,
+    sending,
+    turnCount,
+    vision,
+    voice,
+  ]);
 
   const handleSendRef = useRef(handleSend);
   useEffect(() => {
@@ -383,7 +433,6 @@ export function useInterviewSession(interviewId: string | null) {
     setTimeout(() => handleSendRef.current(), 50);
   }, [interviewId, voice.transcriptRef]);
 
-  // Global keyboard shortcuts (Cmd/Ctrl+M mic, Cmd/Ctrl+W/E end, Cmd/Ctrl+D speaker)
   const toggleMicRef = useRef(voice.toggleMic);
   useEffect(() => {
     toggleMicRef.current = voice.toggleMic;
@@ -428,9 +477,11 @@ export function useInterviewSession(interviewId: string | null) {
     input,
     handleInputChange,
     sending,
+    streamingReply,
     loadingText,
     pressureLevel,
     currentStage,
+    tierLabel,
     isComplete,
     contradictions,
     weakAnswers,

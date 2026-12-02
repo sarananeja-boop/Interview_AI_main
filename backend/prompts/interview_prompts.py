@@ -21,21 +21,36 @@ def build_interview_system_prompt(
     current_affairs_context: dict | None = None,
     hometown_context: dict | None = None,
     interests: list[str] | None = None,
+    cross_session_context: dict | None = None,
 ) -> str:
     """
     Assemble the full system prompt for the interview engine.
 
     This is the core prompt engineering — every component matters.
     """
+    from core.progression_engine import build_tier_prompt_block
+
+    is_cold_open = bool((cross_session_context or {}).get("cold_open"))
 
     # --- Profile Context ---
-    profile_section = _build_profile_section(profile_context, current_stage=current_stage)
+    profile_section = _build_profile_section(
+        profile_context,
+        current_stage=current_stage,
+        cold_open=is_cold_open,
+    )
+
+    # --- Progression Tier & Cross-Session Directive ---
+    tier_section = build_tier_prompt_block(cross_session_context)
 
     # --- Memory State ---
     memory_section = _build_memory_section(memory_state)
 
     # --- Stage Instructions ---
-    stage_section = _build_stage_instructions(current_stage, pressure_level)
+    stage_section = _build_stage_instructions(
+        current_stage,
+        pressure_level,
+        cold_open=is_cold_open,
+    )
 
     # --- Retrieved Questions (RAG) ---
     rag_section = ""
@@ -160,6 +175,8 @@ Do NOT assume any dates past this point have already occurred. If the candidate'
 
 {profile_section}
 
+{tier_section}
+
 {memory_section}
 
 {rag_section}
@@ -212,7 +229,7 @@ CONVERSATION BOUNDARIES:
 """
 
 
-def _build_profile_section(profile: dict, current_stage: str = "warmup") -> str:
+def _build_profile_section(profile: dict, current_stage: str = "warmup", cold_open: bool = False) -> str:
     """Format the candidate profile and background intelligence for the system prompt."""
     if not profile:
         return "CANDIDATE PROFILE: No profile data available. Ask introductory questions."
@@ -293,8 +310,8 @@ def _build_profile_section(profile: dict, current_stage: str = "warmup") -> str:
     }
     status_label = status_label_map.get(status_type, "CANDIDATE")
 
-    # Timing control: During warmup, strictly avoid grilling on gaps or work deep-dives
-    if current_stage == "warmup":
+    # Timing control: During warmup (Tier 1-2 only), avoid grilling on gaps; Tier 3+ Cold Open allows direct probing
+    if current_stage == "warmup" and not cold_open:
         directive = f"""CANDIDATE BACKGROUND & WARMUP DIRECTIVE:
   Status: {status_label}
   - WARMUP STAGE ONLY: The candidate has just joined the room. Focus exclusively on a polite welcome and an open-ended warmup question exploring their personal background, story beyond the CV, or general icebreaker.
@@ -387,6 +404,11 @@ def _build_memory_section(memory: dict) -> str:
     if weak:
         lines.append(f"  - Weak answers at turns: {weak}")
 
+    # Suspected bluffs
+    bluffs = memory.get("bluff_flags", [])
+    for b in bluffs[-3:]:
+        lines.append(f"  - ⚠ SUSPECTED BLUFF (Turn {b.get('turn', '?')}): {b.get('description', '')}")
+
     # Revisit queue
     revisit = memory.get("revisit_queue", [])
     if revisit:
@@ -400,17 +422,28 @@ def _build_memory_section(memory: dict) -> str:
 """
 
 
-def _build_stage_instructions(stage: str, pressure_level: float) -> str:
+def _build_stage_instructions(stage: str, pressure_level: float, cold_open: bool = False) -> str:
     """Get stage-specific instructions."""
 
-    stages = {
-        "warmup": f"""CURRENT STAGE: WARMUP (pressure: {pressure_level:.1f})
+    warmup_block = (
+        f"""CURRENT STAGE: COLD OPEN (pressure: {pressure_level:.1f})
+INSTRUCTIONS:
+- SKIP "Tell me about yourself" completely.
+- Open immediately with a sharp, profile-grounded question (a resume pressure point, graduation fundamental, work-ex business model, or today's headline).
+- Set an authoritative, high-caliber BLACKI panel tone from Turn 1.
+"""
+        if cold_open
+        else f"""CURRENT STAGE: WARMUP (pressure: {pressure_level:.1f})
 INSTRUCTIONS:
 - Start with a general question like "Tell me about yourself" or "Walk me through your background"
 - Listen carefully and identify potential areas to probe later
 - Keep the tone relatively neutral — you're establishing baseline
 - Start noting any vague claims or inconsistencies for later
-""",
+"""
+    )
+
+    stages = {
+        "warmup": warmup_block,
         "core_questioning": f"""CURRENT STAGE: CORE QUESTIONING (pressure: {pressure_level:.1f})
 INSTRUCTIONS:
 - You MUST rotate across different topic areas throughout the interview.

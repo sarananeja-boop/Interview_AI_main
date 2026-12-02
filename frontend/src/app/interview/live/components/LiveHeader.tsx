@@ -5,6 +5,7 @@ import { INTERVIEW_STAGES, STAGE_LABELS } from "@/lib/constants";
 interface LiveHeaderProps {
   visionActive: boolean;
   currentStage: string;
+  tierLabel?: string;
   isComplete: boolean;
 }
 
@@ -13,6 +14,7 @@ const ALL_STAGES = [...INTERVIEW_STAGES, "completed"] as const;
 export default function LiveHeader({
   visionActive,
   currentStage,
+  tierLabel,
   isComplete,
 }: LiveHeaderProps) {
   const currentIndex = ALL_STAGES.indexOf(
@@ -75,7 +77,18 @@ export default function LiveHeader({
         })}
       </div>
 
-      <div style={{ width: 150 }} />
+      <div
+        className="status-pill glass-panel layer-shadow"
+        title="Earned Cross-Session Difficulty Tier"
+      >
+        <span
+          className="material-symbols-outlined"
+          style={{ fontSize: 16, color: "var(--primary)" }}
+        >
+          military_tech
+        </span>
+        <span className="label-caps">{tierLabel || "Tier 1 · Baseline"}</span>
+      </div>
     </header>
   );
 }

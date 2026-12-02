@@ -6,7 +6,7 @@ import AppSidebar from "@/app/components/AppSidebar";
 import { useEffect, useState, Suspense, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { getProfile, startInterview, ensureAuth, getActivePersonaId } from "@/lib/api";
+import { getProfile, startInterview, ensureAuth, getActivePersonaId, getDrillsOverview } from "@/lib/api";
 
 function SetupContent() {
   const router = useRouter();
@@ -17,6 +17,7 @@ function SetupContent() {
   const profileId = resolvedProfileId;
 
   const [profile, setProfile] = useState<Record<string, unknown> | null>(null);
+  const [skillTier, setSkillTier] = useState<{ tier_label?: string; unlock_next?: string } | null>(null);
   const [persona, setPersona] = useState("iim_general");
   const [loading, setLoading] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -37,6 +38,11 @@ function SetupContent() {
         getProfile(idToLoad)
           .then((p) => setProfile(p))
           .catch(() => setError("Failed to load profile"));
+        getDrillsOverview(idToLoad)
+          .then((ov) => {
+            if (ov?.skill_state) setSkillTier(ov.skill_state);
+          })
+          .catch(() => {});
       }
     }
     init();
@@ -138,6 +144,25 @@ function SetupContent() {
               <span style={{ fontSize: "0.8rem", color: "var(--outline)", background: "color-mix(in srgb, var(--on-surface) 6%, transparent)", padding: "4px 10px", borderRadius: 20, fontWeight: 500 }}>
                 {(profile as any)?.candidate_type || "Candidate"}
               </span>
+              {skillTier?.tier_label && (
+                <span
+                  title={skillTier.unlock_next || ""}
+                  style={{
+                    fontSize: "0.78rem",
+                    color: "var(--primary)",
+                    background: "var(--primary-fixed)",
+                    padding: "4px 10px",
+                    borderRadius: 20,
+                    fontWeight: 600,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 14 }}>military_tech</span>
+                  {skillTier.tier_label}
+                </span>
+              )}
             </div>
             <Link href="/dashboard/personas" style={{ fontSize: "0.85rem", color: "var(--on-surface-variant)", textDecoration: "none", display: "flex", alignItems: "center", gap: 6, fontWeight: 500, transition: "color 0.2s" }} className="change-persona-link">
               <span className="material-symbols-outlined" style={{ fontSize: 16 }}>swap_horiz</span>

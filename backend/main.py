@@ -15,7 +15,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from config import settings
 from db.database import init_db
-from api import auth, profile, interview, evaluation, stt_proxy, tts, news
+from api import auth, profile, interview, evaluation, stt_proxy, tts, news, drills
 from core.rate_limit import limiter
 from core.current_affairs_engine import start_news_refresh_loop
 
@@ -93,6 +93,7 @@ app.include_router(evaluation.router, prefix="/api/evaluation", tags=["Evaluatio
 app.include_router(stt_proxy.router, prefix="/api/stt", tags=["STT"])
 app.include_router(tts.router, prefix="/api/tts", tags=["TTS"])
 app.include_router(news.router, prefix="/api/news", tags=["News"])
+app.include_router(drills.router, prefix="/api/drills", tags=["Drills"])
 
 
 @app.get("/api/health")

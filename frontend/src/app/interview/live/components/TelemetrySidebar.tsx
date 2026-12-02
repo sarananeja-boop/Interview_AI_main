@@ -63,6 +63,31 @@ export default function TelemetrySidebar({
         )}
       </div>
 
+      <div
+        className="glass-panel"
+        style={{
+          borderRadius: 12,
+          padding: "8px 12px",
+          fontSize: 11,
+          lineHeight: 1.45,
+          color: "var(--on-surface-variant)",
+          display: "flex",
+          alignItems: "flex-start",
+          gap: 6,
+        }}
+      >
+        <span
+          className="material-symbols-outlined"
+          style={{ fontSize: 15, color: "var(--primary)", flexShrink: 0, marginTop: 1 }}
+        >
+          lock
+        </span>
+        <span>
+          <strong>On-Device Privacy:</strong> Webcam video &amp; audio replays stay
+          strictly in your browser — never saved to our servers or used for AI training.
+        </span>
+      </div>
+
       <div className="analysis-card glass-panel layer-shadow">
         <div className="analysis-gradient-bar" />
         <div className="analysis-header">

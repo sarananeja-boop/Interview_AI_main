@@ -20,6 +20,12 @@ const FILLER_WORDS = new Set([
   "you know",
 ]);
 
+interface QueuedAudioItem {
+  blobPromise: Promise<Blob | null>;
+  text: string;
+  voice: string;
+}
+
 export function useVoicePipeline({
   interviewId,
   sending,
@@ -39,6 +45,10 @@ export function useVoicePipeline({
   const voiceEnabledRef = useRef(true);
   const intentionalCloseRef = useRef(false);
   const speakAbortControllerRef = useRef<AbortController | null>(null);
+  const ttsQueueRef = useRef<QueuedAudioItem[]>([]);
+  const ttsPlayingRef = useRef(false);
+  const ttsGenerationRef = useRef(0);
+
   const wsRef = useRef<WebSocket | null>(null);
   const browserRecognitionRef = useRef<{ stop: () => void; start: () => void } | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -47,7 +57,13 @@ export function useVoicePipeline({
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
   const stutterRef = useRef(0);
   const onFinalRef = useRef(onFinalTranscriptChunk);
-  const speakRef = useRef<(text: string) => void>(() => {});
+  const speakRef = useRef<(text: string, voiceOverride?: string | null) => void>(() => {});
+
+  // On-device local MediaRecorder state (NEVER uploaded to server)
+  const localRecorderRef = useRef<MediaRecorder | null>(null);
+  const localChunksRef = useRef<Blob[]>([]);
+  const lastCompletedClipRef = useRef<Blob | null>(null);
+  const turnStartTimeRef = useRef<number | null>(null);
 
   useEffect(() => {
     onFinalRef.current = onFinalTranscriptChunk;
@@ -83,7 +99,6 @@ export function useVoicePipeline({
     return () => window.removeEventListener("settingsChanged", applyAudioSettings);
   }, []);
 
-  // Auto-dismiss STT banner after 8s
   useEffect(() => {
     if (!sttError) return;
     const t = setTimeout(() => setSttError(null), 8000);
@@ -91,6 +106,10 @@ export function useVoicePipeline({
   }, [sttError]);
 
   const stopAllAudio = useCallback(() => {
+    ttsGenerationRef.current += 1;
+    ttsQueueRef.current = [];
+    ttsPlayingRef.current = false;
+
     if (speakAbortControllerRef.current) {
       speakAbortControllerRef.current.abort();
       speakAbortControllerRef.current = null;
@@ -107,18 +126,8 @@ export function useVoicePipeline({
     setIsSpeaking(false);
   }, []);
 
-  const speak = useCallback(
-    async (text: string) => {
-      if (!voiceEnabledRef.current || isCompleteRef.current) return;
-      stopAllAudio();
-
-      const cleanText = text.replace(/\[.*?\]:\s*/g, "");
-      if (!cleanText.trim()) return;
-
-      speakAbortControllerRef.current = new AbortController();
-      setIsSpeaking(true);
-      const voice = selectedVoiceRef.current;
-
+  const fetchAuraBlob = useCallback(
+    async (cleanText: string, voice: string, signal: AbortSignal): Promise<Blob | null> => {
       try {
         const res = await fetch(
           `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/tts/`,
@@ -127,69 +136,213 @@ export function useVoicePipeline({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text: cleanText, voice }),
             credentials: "include",
-            signal: speakAbortControllerRef.current.signal,
+            signal,
           }
         );
-
-        if (!res.ok) throw new Error("Deepgram TTS failed");
-
+        if (!res.ok) return null;
         const rawBlob = await res.blob();
-        const blob = new Blob([rawBlob], { type: "audio/mpeg" });
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        currentAudioRef.current = audio;
+        return new Blob([rawBlob], { type: "audio/mpeg" });
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
 
-        audio.onended = () => {
-          setIsSpeaking(false);
-          currentAudioRef.current = null;
-          URL.revokeObjectURL(url);
-        };
+  const playBrowserSpeechFallback = useCallback((cleanText: string, voice: string): Promise<void> => {
+    return new Promise((resolve) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        resolve();
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(cleanText);
+      const voices = window.speechSynthesis.getVoices();
+      const isMale = voice.includes("orion") || voice.includes("arcas");
+      const preferredVoice = voices.find(
+        (v) =>
+          v.lang.startsWith("en") &&
+          (isMale
+            ? v.name.toLowerCase().includes("male") ||
+              v.name.toLowerCase().includes("guy") ||
+              v.name.toLowerCase().includes("daniel") ||
+              v.name.toLowerCase().includes("aaron")
+            : v.name.toLowerCase().includes("female") ||
+              v.name.toLowerCase().includes("girl") ||
+              v.name.toLowerCase().includes("samantha") ||
+              v.name.toLowerCase().includes("karen"))
+      );
+      if (preferredVoice) utterance.voice = preferredVoice;
+      utterance.onend = () => resolve();
+      utterance.onerror = () => resolve();
+      window.speechSynthesis.speak(utterance);
+    });
+  }, []);
 
-        audio.onerror = () => {
-          setIsSpeaking(false);
-          currentAudioRef.current = null;
-          URL.revokeObjectURL(url);
-        };
+  const drainTtsQueue = useCallback(
+    async (gen: number) => {
+      if (ttsPlayingRef.current) return;
+      ttsPlayingRef.current = true;
+      setIsSpeaking(true);
 
-        await audio.play();
-      } catch (err: unknown) {
-        if (err instanceof DOMException && err.name === "AbortError") {
-          setIsSpeaking(false);
-          return;
+      try {
+        while (ttsQueueRef.current.length > 0 && ttsGenerationRef.current === gen) {
+          const item = ttsQueueRef.current.shift()!;
+          const blob = await item.blobPromise;
+          if (ttsGenerationRef.current !== gen || isCompleteRef.current) break;
+
+          if (blob && blob.size > 0) {
+            await new Promise<void>((resolve) => {
+              const url = URL.createObjectURL(blob);
+              const audio = new Audio(url);
+              currentAudioRef.current = audio;
+
+              const cleanup = () => {
+                if (currentAudioRef.current === audio) {
+                  currentAudioRef.current = null;
+                }
+                URL.revokeObjectURL(url);
+                resolve();
+              };
+
+              audio.onended = cleanup;
+              audio.onerror = cleanup;
+              audio.play().catch(cleanup);
+            });
+          } else {
+            await playBrowserSpeechFallback(item.text, item.voice);
+          }
         }
-        console.warn("TTS Error:", err, "— Falling back to browser built-in voice");
-        if (typeof window !== "undefined" && "speechSynthesis" in window) {
-          const utterance = new SpeechSynthesisUtterance(cleanText);
-          const voices = window.speechSynthesis.getVoices();
-          const isMale = voice.includes("orion") || voice.includes("arcas");
-          const preferredVoice = voices.find(
-            (v) =>
-              v.lang.startsWith("en") &&
-              (isMale
-                ? v.name.toLowerCase().includes("male") ||
-                  v.name.toLowerCase().includes("guy") ||
-                  v.name.toLowerCase().includes("daniel") ||
-                  v.name.toLowerCase().includes("aaron")
-                : v.name.toLowerCase().includes("female") ||
-                  v.name.toLowerCase().includes("girl") ||
-                  v.name.toLowerCase().includes("samantha") ||
-                  v.name.toLowerCase().includes("karen"))
-          );
-          if (preferredVoice) utterance.voice = preferredVoice;
-          utterance.onend = () => setIsSpeaking(false);
-          utterance.onerror = () => setIsSpeaking(false);
-          window.speechSynthesis.speak(utterance);
-        } else {
+      } finally {
+        if (ttsGenerationRef.current === gen) {
+          ttsPlayingRef.current = false;
           setIsSpeaking(false);
         }
       }
     },
-    [isCompleteRef, stopAllAudio]
+    [isCompleteRef, playBrowserSpeechFallback]
+  );
+
+  /**
+   * Low-latency sentence-streamed TTS queue:
+   * Immediately starts prefetching Deepgram Aura audio for each streamed sentence
+   * while playing queued sentences back-to-back with minimal pause.
+   */
+  const enqueueSentence = useCallback(
+    (text: string, voiceOverride?: string | null) => {
+      if (!voiceEnabledRef.current || isCompleteRef.current) return;
+      const cleanText = text.replace(/\[.*?\]:\s*/g, "").trim();
+      if (!cleanText) return;
+
+      if (!speakAbortControllerRef.current) {
+        speakAbortControllerRef.current = new AbortController();
+      }
+      const voice = voiceOverride || selectedVoiceRef.current;
+      const gen = ttsGenerationRef.current;
+      const blobPromise = fetchAuraBlob(
+        cleanText,
+        voice,
+        speakAbortControllerRef.current.signal
+      );
+
+      ttsQueueRef.current.push({ blobPromise, text: cleanText, voice });
+      void drainTtsQueue(gen);
+    },
+    [drainTtsQueue, fetchAuraBlob, isCompleteRef]
+  );
+
+  const speak = useCallback(
+    async (text: string, voiceOverride?: string | null) => {
+      if (!voiceEnabledRef.current || isCompleteRef.current) return;
+      stopAllAudio();
+      enqueueSentence(text, voiceOverride);
+    },
+    [enqueueSentence, isCompleteRef, stopAllAudio]
   );
 
   useEffect(() => {
     speakRef.current = speak;
   }, [speak]);
+
+  // Local-only MediaRecorder helpers (strictly in-browser; zero network upload)
+  const startLocalRecorder = useCallback((stream: MediaStream) => {
+    if (typeof window === "undefined" || typeof MediaRecorder === "undefined") return;
+    try {
+      localChunksRef.current = [];
+      lastCompletedClipRef.current = null;
+      const preferredMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "";
+      const rec = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          localChunksRef.current.push(ev.data);
+        }
+      };
+      rec.start(500);
+      localRecorderRef.current = rec;
+    } catch {
+      /* browser does not support MediaRecorder on this stream */
+    }
+  }, []);
+
+  const stopLocalRecorder = useCallback((): Promise<Blob | null> => {
+    return new Promise((resolve) => {
+      const rec = localRecorderRef.current;
+      if (!rec) {
+        resolve(lastCompletedClipRef.current);
+        return;
+      }
+      localRecorderRef.current = null;
+
+      if (rec.state === "inactive") {
+        const blob =
+          localChunksRef.current.length > 0
+            ? new Blob(localChunksRef.current, { type: rec.mimeType || "audio/webm" })
+            : lastCompletedClipRef.current;
+        lastCompletedClipRef.current = blob;
+        resolve(blob);
+        return;
+      }
+
+      rec.onstop = () => {
+        const blob =
+          localChunksRef.current.length > 0
+            ? new Blob(localChunksRef.current, { type: rec.mimeType || "audio/webm" })
+            : null;
+        localChunksRef.current = [];
+        lastCompletedClipRef.current = blob;
+        resolve(blob);
+      };
+      try {
+        rec.stop();
+      } catch {
+        resolve(null);
+      }
+    });
+  }, []);
+
+  const finalizeLocalClip = useCallback(async (): Promise<Blob | null> => {
+    const clip = await stopLocalRecorder();
+    lastCompletedClipRef.current = null;
+    return clip;
+  }, [stopLocalRecorder]);
+
+  const getTurnDurationSeconds = useCallback((): number | null => {
+    if (!turnStartTimeRef.current) return null;
+    const sec = (performance.now() - turnStartTimeRef.current) / 1000;
+    return sec >= 1.5 ? Number(sec.toFixed(1)) : null;
+  }, []);
+
+  const markTurnInputStarted = useCallback(() => {
+    if (!turnStartTimeRef.current) {
+      turnStartTimeRef.current = performance.now();
+    }
+  }, []);
 
   const releaseMicPipeline = useCallback(() => {
     if (processorRef.current) {
@@ -218,6 +371,9 @@ export function useVoicePipeline({
     stutterRef.current = 0;
     transcriptRef.current = "";
 
+    // Finalize local clip before stopping mic tracks
+    void stopLocalRecorder();
+
     if (wsRef.current) {
       try {
         wsRef.current.close();
@@ -235,7 +391,7 @@ export function useVoicePipeline({
       browserRecognitionRef.current = null;
     }
     releaseMicPipeline();
-  }, [releaseMicPipeline]);
+  }, [releaseMicPipeline, stopLocalRecorder, transcriptRef]);
 
   const startBrowserSTT = useCallback(() => {
     const win = window as unknown as {
@@ -267,6 +423,7 @@ export function useVoicePipeline({
         setSttConnected(true);
         setIsListening(true);
         setSttError(null);
+        markTurnInputStarted();
       };
 
       recognition.onresult = (event: any) => {
@@ -316,7 +473,7 @@ export function useVoicePipeline({
       console.error("Failed to start browser STT:", err);
       setSttError("Voice recognition unavailable. Please type your answer.");
     }
-  }, [isCompleteRef]);
+  }, [isCompleteRef, markTurnInputStarted]);
 
   const startSTT = useCallback(async () => {
     if (wsRef.current || browserRecognitionRef.current) return;
@@ -325,6 +482,7 @@ export function useVoicePipeline({
     setIsListening(true);
     setSttError(null);
     stopAllAudio();
+    markTurnInputStarted();
 
     try {
       releaseMicPipeline();
@@ -338,6 +496,7 @@ export function useVoicePipeline({
         },
       });
       streamRef.current = stream;
+      startLocalRecorder(stream);
 
       const audioContext = new AudioContext({ sampleRate: 16000 });
       audioContextRef.current = audioContext;
@@ -456,7 +615,16 @@ export function useVoicePipeline({
       setIsListening(false);
       setSttError("Could not access microphone. Please type your answers.");
     }
-  }, [interviewId, isCompleteRef, releaseMicPipeline, startBrowserSTT, stopAllAudio, stopSTT]);
+  }, [
+    interviewId,
+    isCompleteRef,
+    markTurnInputStarted,
+    releaseMicPipeline,
+    startBrowserSTT,
+    startLocalRecorder,
+    stopAllAudio,
+    stopSTT,
+  ]);
 
   const toggleMic = useCallback(() => {
     if (sending || isCompleteRef.current) return;
@@ -478,9 +646,9 @@ export function useVoicePipeline({
     setTranscript("");
     transcriptRef.current = "";
     stutterRef.current = 0;
-  }, []);
+    turnStartTimeRef.current = null;
+  }, [transcriptRef]);
 
-  // Cleanup on unmount (React StrictMode safe: does not mutate isCompleteRef)
   useEffect(() => {
     return () => {
       stopAllAudio();
@@ -502,6 +670,7 @@ export function useVoicePipeline({
     setSelectedVoice,
     speak,
     speakRef,
+    enqueueSentence,
     stopAllAudio,
     startSTT,
     stopSTT,
@@ -509,5 +678,8 @@ export function useVoicePipeline({
     stutterRef,
     transcriptRef,
     resetTurnTranscript,
+    finalizeLocalClip,
+    getTurnDurationSeconds,
+    markTurnInputStarted,
   };
 }

@@ -1,8 +1,13 @@
 "use client";
 import SettingsModal from "@/app/components/SettingsModal";
-import { useEffect, useState, Suspense } from "react";
+import { useEffect, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { getEvaluation, ensureAuth, getUser } from "@/lib/api";
+import {
+  clearInterviewLocalAudios,
+  listLocalTurnAudios,
+  LOCAL_PRIVACY_NOTE,
+} from "@/lib/localAudioStore";
 
 import ThemeToggle from "../../components/ThemeToggle";
 import AppSidebar from "@/app/components/AppSidebar";
@@ -24,7 +29,79 @@ function ReviewContent() {
   const [expandAllDetails, setExpandAllDetails] = useState(false);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<"evaluation" | "transcript">("evaluation");
+  const [localClips, setLocalClips] = useState<Record<number, Blob>>({});
+  const [playingTurn, setPlayingTurn] = useState<number | null>(null);
+  const replayAudioRef = useRef<HTMLAudioElement | null>(null);
+  const replayUrlRef = useRef<string | null>(null);
   const user = getUser();
+
+  useEffect(() => {
+    if (!interviewId) return;
+    listLocalTurnAudios(interviewId).then(setLocalClips).catch(() => {});
+    return () => {
+      if (replayAudioRef.current) {
+        replayAudioRef.current.pause();
+        replayAudioRef.current = null;
+      }
+      if (replayUrlRef.current) {
+        URL.revokeObjectURL(replayUrlRef.current);
+        replayUrlRef.current = null;
+      }
+    };
+  }, [interviewId]);
+
+  const togglePlayLocalClip = (turnNumber: number) => {
+    const blob = localClips[turnNumber];
+    if (!blob) return;
+
+    if (playingTurn === turnNumber && replayAudioRef.current) {
+      replayAudioRef.current.pause();
+      replayAudioRef.current = null;
+      if (replayUrlRef.current) {
+        URL.revokeObjectURL(replayUrlRef.current);
+        replayUrlRef.current = null;
+      }
+      setPlayingTurn(null);
+      return;
+    }
+
+    if (replayAudioRef.current) {
+      replayAudioRef.current.pause();
+      replayAudioRef.current = null;
+    }
+    if (replayUrlRef.current) {
+      URL.revokeObjectURL(replayUrlRef.current);
+    }
+
+    const url = URL.createObjectURL(blob);
+    replayUrlRef.current = url;
+    const audio = new Audio(url);
+    replayAudioRef.current = audio;
+    setPlayingTurn(turnNumber);
+
+    const done = () => {
+      setPlayingTurn(null);
+      replayAudioRef.current = null;
+      if (replayUrlRef.current === url) {
+        URL.revokeObjectURL(url);
+        replayUrlRef.current = null;
+      }
+    };
+    audio.onended = done;
+    audio.onerror = done;
+    audio.play().catch(done);
+  };
+
+  const handleClearLocalClips = async () => {
+    if (!interviewId) return;
+    if (replayAudioRef.current) {
+      replayAudioRef.current.pause();
+      replayAudioRef.current = null;
+    }
+    setPlayingTurn(null);
+    await clearInterviewLocalAudios(interviewId);
+    setLocalClips({});
+  };
 
   useEffect(() => {
     const readSettings = () => {
@@ -122,8 +199,14 @@ function ReviewContent() {
   const panelPerception = evaluation.panel_perception as string;
   const candidatePotential = evaluation.candidate_potential as string;
   const overallAssessment = evaluation.overall_assessment as string;
-  const behavioralMetrics = evaluation.behavioral_metrics as Record<string, number> | undefined;
-  const hasBehavioralMetrics = behavioralMetrics && Object.keys(behavioralMetrics).length > 0;
+  const behavioralMetrics = evaluation.behavioral_metrics as Record<string, any> | undefined;
+  const speechAnalytics = behavioralMetrics?.speech_analytics as Record<string, any> | undefined;
+  const skillState = evaluation.skill_state as Record<string, any> | undefined;
+  const profileId = evaluation.profile_id as string | undefined;
+  const hasBehavioralMetrics =
+    behavioralMetrics &&
+    Object.keys(behavioralMetrics).filter((k) => k !== "speech_analytics").length > 0;
+  const localClipCount = Object.keys(localClips).length;
 
   return (
     <div className="dashboard-layout">
@@ -210,6 +293,34 @@ function ReviewContent() {
                     <p className="perception-text mt-2">
                       <strong>Panel Perception:</strong> &ldquo;{panelPerception}&rdquo;
                     </p>
+                  )}
+                  {skillState && (
+                    <div
+                      style={{
+                        marginTop: "0.75rem",
+                        padding: "0.75rem 1rem",
+                        borderRadius: "0.85rem",
+                        background: "var(--surface-container)",
+                        border: "1px solid var(--outline-variant)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "1rem",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                        <span className="material-symbols-outlined" style={{ fontSize: 18, color: "var(--primary)" }}>
+                          military_tech
+                        </span>
+                        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--on-surface)" }}>
+                          Current Difficulty Level: {skillState.tier_label || `Tier ${skillState.current_tier}`}
+                        </span>
+                      </div>
+                      <span style={{ fontSize: "0.78rem", color: "var(--on-surface-variant)" }}>
+                        {skillState.unlock_next}
+                      </span>
+                    </div>
                   )}
                 </div>
               </div>
@@ -315,6 +426,89 @@ function ReviewContent() {
               </section>
             )}
 
+            {/* 3b. Speech Delivery Analytics & On-Device Replay Privacy Notice */}
+            {(speechAnalytics || localClipCount > 0) && (
+              <section className="behavioral-section layered-card" style={{ padding: "2rem", borderRadius: "1.5rem" }}>
+                <div className="section-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap" }}>
+                  <div>
+                    <h3 className="section-title">Speech Delivery &amp; Anti-Bluff Analytics</h3>
+                    <p className="section-subtitle">Measured directly from your spoken responses (pacing, filler words, hedging, and honesty).</p>
+                  </div>
+                  {localClipCount > 0 && (
+                    <button
+                      className="btn-ghost no-print"
+                      onClick={handleClearLocalClips}
+                      style={{ fontSize: "0.78rem", color: "var(--error)" }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: 16 }}>delete</span>
+                      Clear {localClipCount} Local Audio Clip{localClipCount !== 1 ? "s" : ""}
+                    </button>
+                  )}
+                </div>
+
+                {speechAnalytics && (
+                  <div className="metrics-grid behavioral-metrics-grid" style={{ marginTop: "1rem" }}>
+                    <div className="metric-box">
+                      <p className="metric-label">Avg Speaking Pace</p>
+                      <p className="metric-value">
+                        {speechAnalytics.avg_wpm ? `${speechAnalytics.avg_wpm} WPM` : "Typed"}
+                      </p>
+                      <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>
+                        Ideal MBA interview range: 110–155 WPM.
+                      </p>
+                    </div>
+                    <div className="metric-box">
+                      <p className="metric-label">Filler Words</p>
+                      <p className="metric-value">{speechAnalytics.total_fillers ?? 0}</p>
+                      <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>
+                        {speechAnalytics.top_fillers && Object.keys(speechAnalytics.top_fillers).length > 0
+                          ? `Top: ${Object.entries(speechAnalytics.top_fillers).map(([k, v]) => `"${k}" (${v})`).join(", ")}`
+                          : "Clean delivery — no filler clusters detected."}
+                      </p>
+                    </div>
+                    <div className="metric-box">
+                      <p className="metric-label">Self-Doubt Hedging</p>
+                      <p className="metric-value">{speechAnalytics.hedging_instances ?? 0}</p>
+                      <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>
+                        {speechAnalytics.hedging_phrases?.length
+                          ? `Detected: ${speechAnalytics.hedging_phrases.join(", ")}`
+                          : "No apologetic qualifiers detected."}
+                      </p>
+                    </div>
+                    <div className="metric-box">
+                      <p className="metric-label">Ramble / Honesty</p>
+                      <p className="metric-value">
+                        {speechAnalytics.ramble_turns ?? 0} rambles · {speechAnalytics.graceful_unknown_count ?? 0} honest pivots
+                      </p>
+                      <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>
+                        Calm &ldquo;I don&apos;t know&rdquo; pivots beat bluffing every time.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    marginTop: "1.25rem",
+                    padding: "0.85rem 1rem",
+                    borderRadius: "0.85rem",
+                    background: "var(--surface-container)",
+                    border: "1px solid var(--outline-variant)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.65rem",
+                    fontSize: "0.8rem",
+                    color: "var(--on-surface-variant)",
+                  }}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 18, color: "var(--primary)", flexShrink: 0 }}>
+                    verified_user
+                  </span>
+                  <span>{LOCAL_PRIVACY_NOTE}</span>
+                </div>
+              </section>
+            )}
+
             {/* 4. Coaching Annotations */}
             <section className="coaching-section">
               <h2 className="section-title" style={{ marginBottom: "1.5rem" }}>Coaching Annotations</h2>
@@ -348,24 +542,79 @@ function ReviewContent() {
                 ))}
 
                 {/* Weaknesses */}
-                {weakAnswers.map((wa, i) => (
-                  <div key={`wa-${i}`} className="layered-card weakness-card">
-                    <div className="critical-badge">CRITICAL FOCUS</div>
-                    <div className="card-icon-header">
-                      <span className="material-symbols-outlined icon-box danger">insights</span>
-                      <h3 className="card-type-title">Primary Growth Area</h3>
+                {weakAnswers.map((wa, i) => {
+                  const turnNum = typeof wa.turn_number === "number" ? wa.turn_number : undefined;
+                  const hasClip = turnNum !== undefined && Boolean(localClips[turnNum]);
+                  const isPlayingThis = turnNum !== undefined && playingTurn === turnNum;
+                  const redeemParams = new URLSearchParams({
+                    drill: "redemption",
+                    ...(profileId ? { profileId } : {}),
+                    ...(interviewId ? { interviewId } : {}),
+                    ...(turnNum !== undefined ? { turn: String(turnNum) } : {}),
+                  });
+                  return (
+                    <div key={`wa-${i}`} className="layered-card weakness-card">
+                      <div className="critical-badge">CRITICAL FOCUS</div>
+                      <div className="card-icon-header">
+                        <span className="material-symbols-outlined icon-box danger">insights</span>
+                        <h3 className="card-type-title">Primary Growth Area</h3>
+                      </div>
+                      {Boolean(wa.question) && (
+                        <p style={{ fontSize: "0.82rem", color: "var(--outline)", marginBottom: "0.4rem" }}>
+                          <strong>Question:</strong> {String(wa.question)}
+                        </p>
+                      )}
+                      <h4 className="card-focus-area">{(wa.issue as string) || "Area for Improvement"}</h4>
+                      <div className="answer-block">
+                        <span className="block-label">Your Answer</span>
+                        <p className="block-text">&ldquo;{(wa.original as string)}&rdquo;</p>
+                      </div>
+                      <div className="rewrite-block">
+                        <span className="block-label highlight">9/10 Resume-Grounded Rewrite</span>
+                        <p className="block-text highlight">&ldquo;{(wa.suggested_rewrite as string)}&rdquo;</p>
+                      </div>
+                      <div
+                        className="no-print"
+                        style={{
+                          display: "flex",
+                          gap: "0.6rem",
+                          marginTop: "1rem",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                        }}
+                      >
+                        {hasClip && turnNum !== undefined && (
+                          <button
+                            className="btn-ghost"
+                            onClick={() => togglePlayLocalClip(turnNum)}
+                            style={{ fontSize: "0.8rem", padding: "0.45rem 0.85rem" }}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                              {isPlayingThis ? "stop_circle" : "play_circle"}
+                            </span>
+                            {isPlayingThis ? "Stop Replay" : "Play My Answer (Local)"}
+                          </button>
+                        )}
+                        <button
+                          className="btn-ghost"
+                          onClick={() => router.push(`/dashboard/practice?${redeemParams.toString()}`)}
+                          style={{
+                            fontSize: "0.8rem",
+                            padding: "0.45rem 0.9rem",
+                            background: "var(--primary)",
+                            color: "var(--on-primary)",
+                            borderColor: "var(--primary)",
+                          }}
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                            replay
+                          </span>
+                          Redeem This Answer →
+                        </button>
+                      </div>
                     </div>
-                    <h4 className="card-focus-area">{(wa.issue as string) || "Area for Improvement"}</h4>
-                    <div className="answer-block">
-                      <span className="block-label">Your Answer</span>
-                      <p className="block-text">"{(wa.original as string)}"</p>
-                    </div>
-                    <div className="rewrite-block">
-                      <span className="block-label highlight">Suggested Delivery</span>
-                      <p className="block-text highlight">"{(wa.suggested_rewrite as string)}"</p>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               )}
             </section>
@@ -417,11 +666,27 @@ function ReviewContent() {
                       {turn.role === "interviewer" ? "I" : "U"}
                     </div>
                     <div className="transcript-body">
-                      <h4 className="transcript-speaker">
-                        {turn.role === "interviewer" ? "Interviewer" : "You"}
-                      </h4>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                        <h4 className="transcript-speaker">
+                          {turn.role === "interviewer" ? "Interviewer" : "You"}
+                        </h4>
+                        {turn.role === "candidate" &&
+                          typeof turn.turn_number === "number" &&
+                          Boolean(localClips[turn.turn_number]) && (
+                            <button
+                              className="btn-ghost no-print"
+                              onClick={() => togglePlayLocalClip(turn.turn_number)}
+                              style={{ fontSize: "0.75rem", padding: "0.25rem 0.65rem" }}
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
+                                {playingTurn === turn.turn_number ? "stop_circle" : "play_circle"}
+                              </span>
+                              {playingTurn === turn.turn_number ? "Stop" : "Replay Local Audio"}
+                            </button>
+                          )}
+                      </div>
                       <p className="transcript-text">
-                        {turn.content}
+                        {String(turn.content || "").replace(/<\/?candidate_answer>\s*/g, "")}
                       </p>
                     </div>
                   </div>

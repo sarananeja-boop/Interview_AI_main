@@ -11,7 +11,7 @@ import asyncio
 import json
 import logging
 import re
-from typing import Type
+from typing import AsyncIterator, Type
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -534,6 +534,155 @@ class LLMProvider:
             else:
                 return text
 
+    async def _stream_openai_compat(
+        self,
+        url: str,
+        headers: dict[str, str],
+        payload: dict,
+    ) -> AsyncIterator[str]:
+        """Yield raw text deltas from an OpenAI-compatible SSE chat completion stream."""
+        stream_payload = dict(payload)
+        stream_payload["stream"] = True
+        client = self._get_http_client()
+
+        async with client.stream("POST", url, headers=headers, json=stream_payload) as response:
+            if response.status_code != 200:
+                body = (await response.aread()).decode("utf-8", errors="ignore")[:300]
+                raise Exception(self._mask_key(f"Stream HTTP {response.status_code}: {body}"))
+
+            async for line in response.aiter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data_str)
+                except json.JSONDecodeError:
+                    continue
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                content = delta.get("content")
+                if content:
+                    yield content
+
+    async def stream_with_history(
+        self,
+        system_prompt: str,
+        conversation_history: list[dict],
+        temperature: float = 0.7,
+    ) -> AsyncIterator[str]:
+        """
+        Stream interviewer tokens with <think>...</think> suppression.
+        Falls back cleanly across Groq -> OpenRouter -> Gemini before emitting text.
+        """
+        messages = [{"role": "system", "content": system_prompt}]
+        for msg in conversation_history:
+            role = msg["role"]
+            if role in ("model", "interviewer"):
+                role = "assistant"
+            elif role == "candidate":
+                role = "user"
+            messages.append({"role": role, "content": msg["content"]})
+
+        base_payload: dict = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": 1024,
+        }
+
+        est_tokens = _estimate_payload_tokens(base_payload)
+        candidates: list[tuple[str, str, dict[str, str], dict]] = []
+
+        if est_tokens <= GROQ_SAFE_INPUT_TOKEN_LIMIT and self.groq_api_keys and not self.groq_circuit.is_open:
+            candidates.append((
+                "groq",
+                "https://api.groq.com/openai/v1/chat/completions",
+                {"Authorization": f"Bearer {self.groq_api_key}", "Content-Type": "application/json"},
+                {**base_payload, "model": self.groq_model},
+            ))
+        if self.api_keys and not self.openrouter_circuit.is_open:
+            candidates.append((
+                "openrouter",
+                f"{self.base_url}/chat/completions",
+                {
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": "http://localhost:3000",
+                    "X-Title": "IIM Interview Simulator",
+                },
+                {**base_payload, "model": self.openrouter_model},
+            ))
+        if self.gemini_api_key and not self.gemini_circuit.is_open:
+            candidates.append((
+                "gemini",
+                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                {"Authorization": f"Bearer {self.gemini_api_key}", "Content-Type": "application/json"},
+                {**base_payload, "model": self.gemini_eval_model},
+            ))
+
+        last_err: Exception | None = None
+        for provider_name, url, headers, payload in candidates:
+            emitted_any = False
+            in_think = False
+            pending = ""
+            try:
+                async for delta in self._stream_openai_compat(url, headers, payload):
+                    pending += delta
+                    while pending:
+                        if in_think:
+                            end_idx = pending.lower().find("</think>")
+                            if end_idx == -1:
+                                # Keep trailing 8 chars in case </think> splits across chunks
+                                pending = pending[-8:] if len(pending) > 8 else pending
+                                break
+                            pending = pending[end_idx + 8:]
+                            in_think = False
+                        else:
+                            start_idx = pending.lower().find("<think>")
+                            if start_idx != -1:
+                                before = pending[:start_idx]
+                                if before:
+                                    emitted_any = True
+                                    yield before
+                                pending = pending[start_idx + 7:]
+                                in_think = True
+                            else:
+                                # Hold back up to 7 chars in case "<think>" starts at chunk boundary
+                                safe_len = len(pending) - 7
+                                if safe_len > 0:
+                                    out = pending[:safe_len]
+                                    pending = pending[safe_len:]
+                                    emitted_any = True
+                                    yield out
+                                break
+                if not in_think and pending:
+                    emitted_any = True
+                    yield pending
+                if emitted_any:
+                    return
+            except Exception as exc:
+                last_err = exc
+                logger.warning(
+                    f"Streaming provider {provider_name} failed ({self._mask_key(str(exc))}); emitted={emitted_any}"
+                )
+                if emitted_any:
+                    return
+                continue
+
+        # Fallback to non-streaming generate_with_history if all streaming attempts failed before emitting
+        if last_err:
+            logger.info("Falling back to non-streaming generate_with_history after stream errors.")
+        full = await self.generate_with_history(
+            system_prompt=system_prompt,
+            conversation_history=conversation_history,
+            temperature=temperature,
+        )
+        if isinstance(full, str) and full:
+            yield full
 
     async def generate_news(
         self,
@@ -690,6 +839,35 @@ class LLMProvider:
                     await asyncio.sleep(1)
                     continue
                 raise
+
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+_ABBREV_END_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|Sr|Jr|vs|e\.g|i\.e)\.$", re.IGNORECASE)
+
+
+async def iter_sentences(token_stream: AsyncIterator[str], min_chars: int = 24) -> AsyncIterator[str]:
+    """Buffer streamed tokens and yield clean sentences ready for immediate TTS."""
+    buf = ""
+    async for chunk in token_stream:
+        buf += chunk
+        while True:
+            match = _SENTENCE_SPLIT_RE.search(buf)
+            if not match:
+                break
+            candidate = buf[:match.start()].strip()
+            if len(candidate) < min_chars or _ABBREV_END_RE.search(candidate):
+                next_match = _SENTENCE_SPLIT_RE.search(buf, match.end())
+                if not next_match:
+                    break
+                candidate = buf[:next_match.start()].strip()
+                buf = buf[next_match.end():]
+            else:
+                buf = buf[match.end():]
+            if candidate:
+                yield candidate
+    tail = buf.strip()
+    if tail:
+        yield tail
 
 
 # Singleton instance

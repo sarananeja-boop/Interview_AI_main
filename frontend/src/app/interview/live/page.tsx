@@ -38,6 +38,7 @@ function LiveContent() {
       <LiveHeader
         visionActive={vision.visionActive}
         currentStage={session.currentStage}
+        tierLabel={session.tierLabel}
         isComplete={session.isComplete}
       />
 
@@ -78,6 +79,7 @@ function LiveContent() {
           messages={session.messages}
           input={session.input}
           transcript={voice.transcript}
+          streamingReply={session.streamingReply}
           sending={session.sending}
           isComplete={session.isComplete}
           canRetry={session.canRetry}
