@@ -55,13 +55,13 @@
   --surface-container-lowest: #ffffff;
   --surface-tint: #396759;
   --on-surface: #1a1c1b;
-  --on-surface-variant: #404945;
+  --on-surface-variant: #36413d;
   --inverse-surface: #2e3130;
   --inverse-on-surface: #f0f1ee;
   --inverse-primary: #a0d1c0;
 
-  --outline: #717975;
-  --outline-variant: #c0c8c4;
+  --outline: #55605b;
+  --outline-variant: #b8c2bd;
 
   --error: #ba1a1a;
   --error-container: #ffdad6;
@@ -103,9 +103,10 @@
   --radius-full: 9999px;
 
   /* Transitions */
-  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-base: 250ms cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-slow: 400ms cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --transition-fast: 150ms var(--ease-out);
+  --transition-base: 220ms var(--ease-out);
+  --transition-slow: 360ms var(--ease-out);
 
   /* Layout */
   --max-width: 1200px;
@@ -138,38 +139,39 @@
   --text-label-caps: 0.7rem;
 }
 
-/* --- Dark Theme (Glass Dark) --- */
+/* --- Dark Theme (Glass Dark — WCAG AA Verified Contrast) --- */
 [data-theme="dark"] {
+  color-scheme: dark;
   --background: #040907;
-  --on-background: #e0e3e1;
-  --surface: rgba(20, 31, 27, 0.4);
-  --surface-bright: rgba(28, 42, 37, 0.4);
-  --surface-dim: rgba(10, 18, 15, 0.4);
-  --surface-variant: rgba(30, 46, 40, 0.4);
-  --surface-container: rgba(24, 36, 32, 0.4);
-  --surface-container-low: rgba(18, 29, 25, 0.4);
-  --surface-container-high: rgba(30, 46, 40, 0.4);
-  --surface-container-highest: rgba(36, 54, 48, 0.4);
-  --surface-container-lowest: rgba(10, 18, 15, 0.4);
-  --on-surface: #e0e3e1;
-  --on-surface-variant: #9ea8a3;
+  --on-background: #edf1ef;
+  --surface: rgba(20, 31, 27, 0.52);
+  --surface-bright: rgba(28, 42, 37, 0.56);
+  --surface-dim: rgba(10, 18, 15, 0.52);
+  --surface-variant: rgba(30, 46, 40, 0.52);
+  --surface-container: rgba(24, 36, 32, 0.55);
+  --surface-container-low: rgba(18, 29, 25, 0.55);
+  --surface-container-high: rgba(30, 46, 40, 0.58);
+  --surface-container-highest: rgba(36, 54, 48, 0.62);
+  --surface-container-lowest: rgba(10, 18, 15, 0.6);
+  --on-surface: #edf1ef;
+  --on-surface-variant: #b8c5bf;
   --inverse-surface: #e0e3e1;
   --inverse-on-surface: #2e3130;
   --inverse-primary: #154539;
 
-  --primary: #a0d1c0;
+  --primary: #a8d9c8;
   --primary-container: #1e4a3e;
   --primary-fixed: #bceddc;
-  --on-primary: #0e2e25;
+  --on-primary: #0a241d;
   --on-primary-container: #bceddc;
 
-  --secondary: #b6ccbe;
+  --secondary: #bfd4c6;
   --secondary-container: #2a3d33;
-  --on-secondary: #1e332a;
+  --on-secondary: #15261f;
   --on-secondary-container: #d2e8da;
 
-  --outline: #566b63;
-  --outline-variant: #3a4d45;
+  --outline: #91aba0;
+  --outline-variant: #4c6258;
 
   --error: #ffb4ab;
   --error-container: #93000a;
@@ -200,6 +202,9 @@
 
 /* --- Global Styles --- */
 html {
+  /* Comfortable modern reading scale (17px base) while honoring OS/browser zoom */
+  font-size: 106.25%;
+  color-scheme: light;
   scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -211,6 +216,26 @@ body {
   color: var(--on-surface);
   line-height: 1.6;
   min-height: 100vh;
+  caret-color: var(--primary);
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--primary) 28%, transparent);
+  color: var(--on-surface);
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 a {
@@ -248,12 +273,21 @@ a:hover {
   border: none;
   border-radius: var(--radius-md);
   font-family: var(--font-sans);
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 500;
   cursor: pointer;
-  transition: all var(--transition-base);
+  transition:
+    transform 150ms var(--ease-out),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    color 180ms ease;
   text-decoration: none;
   white-space: nowrap;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .btn-primary {

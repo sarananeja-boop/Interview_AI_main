@@ -576,6 +576,45 @@ async def get_profile_analytics(
         for dim, scores in dimension_totals.items()
     }
 
+    # --- Backfill SWOT Threats when older pre-Phase-1 evaluations have empty high_risk_areas ---
+    if len(all_high_risks) < 4:
+        # 1. Consistently low-scoring dimensions (< 5.5/10 across mocks), lowest first
+        low_dims = sorted(
+            [(d, avg) for d, avg in dimension_averages.items() if avg < 5.5],
+            key=lambda kv: kv[1],
+        )
+        for dim_name, avg in low_dims[:3]:
+            label = dim_name.replace("_", " ").title()
+            all_high_risks.append(
+                f"Persistent Panel Risk in {label} — averaging {avg:.1f}/10 across completed mocks."
+            )
+
+        # 2. Behavioral / integrity risks recorded on recent completed sessions
+        tab_risk_sessions = 0
+        low_eye_sessions = 0
+        for iv, ev in reversed(rows):
+            if ev.overall_score is not None and ev.overall_score <= 0.0:
+                continue
+            bm = getattr(iv, "behavioral_metrics", None) or {}
+            if (bm.get("tab_switches") or 0) >= 2:
+                tab_risk_sessions += 1
+            eye = bm.get("eye_contact_pct")
+            if isinstance(eye, (int, float)) and eye < 45:
+                low_eye_sessions += 1
+        if low_eye_sessions > 0:
+            all_high_risks.append(
+                f"Camera Presence Risk — low eye contact (<45%) flagged in {low_eye_sessions} mock session(s)."
+            )
+        if tab_risk_sessions > 0:
+            all_high_risks.append(
+                f"Focus / Integrity Risk — multiple tab switches recorded in {tab_risk_sessions} mock session(s)."
+            )
+
+        # 3. Sanitized CV vulnerabilities from the persona's resume profile
+        from core.profile_engine import sanitize_stale_future_claims
+        for wk in sanitize_stale_future_claims(getattr(profile, "weaknesses", None) or [])[:3]:
+            all_high_risks.append(f"Resume Vulnerability: {wk}")
+
     # --- Deduplicate SWOT items (keep first N unique) ---
     def dedup(items: list[str], limit: int = 6) -> list[str]:
         seen = set()

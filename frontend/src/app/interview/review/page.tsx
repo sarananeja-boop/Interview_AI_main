@@ -974,18 +974,17 @@ function ReviewContent() {
           font-family: var(--font-sans);
           font-size: 0.95rem;
           color: var(--on-surface-variant);
-          line-height: 1.5;
-          padding: 1rem;
+          line-height: 1.55;
+          padding: 1rem 1.15rem;
           background: var(--surface-container);
           border-radius: 0.75rem;
-          border-left: 3px solid var(--primary);
+          border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--outline-variant));
         }
 
         /* Warning Alert */
         .warning-alert {
-          background: var(--surface-container-low);
-          border: 1px solid var(--outline-variant);
-          border-left: 4px solid var(--error);
+          background: color-mix(in srgb, var(--error) 8%, var(--surface-container-low));
+          border: 1px solid color-mix(in srgb, var(--error) 35%, var(--outline-variant));
           padding: 1rem 1.25rem;
           border-radius: 12px;
           margin-bottom: 1.5rem;
@@ -1082,13 +1081,13 @@ function ReviewContent() {
         .strength-card {
           border-radius: 1.5rem;
           padding: 2rem;
-          border-left: 4px solid var(--primary);
+          border: 1px solid color-mix(in srgb, var(--primary) 32%, var(--outline-variant));
         }
 
         .weakness-card {
           border-radius: 1.5rem;
           padding: 2rem;
-          border-left: 4px solid var(--error);
+          border: 1px solid color-mix(in srgb, var(--error) 35%, var(--outline-variant));
           position: relative;
         }
 
@@ -1150,10 +1149,10 @@ function ReviewContent() {
         }
 
         .rewrite-block {
-          background: var(--surface-container);
-          padding: 1rem;
+          background: color-mix(in srgb, var(--primary) 7%, var(--surface-container));
+          padding: 1rem 1.15rem;
           border-radius: 0.75rem;
-          border-left: 3px solid var(--primary);
+          border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--outline-variant));
         }
 
         .block-label {
