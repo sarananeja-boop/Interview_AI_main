@@ -3,97 +3,51 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 interface UseDrillVoiceOptions {
-  profileId?: string | null;
   onFinalTranscript: (chunk: string) => void;
 }
 
 /**
- * Shared Voice Hook for Practice Drills.
+ * Zero-Cost Browser Voice Hook for Practice Drills.
  *
- * - Primary Mic STT: Backend Deepgram Nova-2 WebSocket proxy (`/api/stt/stream?mode=drill`),
- *   which preserves filler words (um/uh/like) and works across all browsers.
- * - Fallback Mic STT: Browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`).
- * - Optional Panelist Readout: Deepgram Aura TTS (`/api/tts/`) with instant barge-in cancel.
+ * Intentionally uses native browser Web Speech API (SpeechRecognition + speechSynthesis)
+ * instead of Deepgram STT/TTS so Practice Drills spend $0 of Deepgram credits,
+ * reserving paid Deepgram Nova-2 & Aura exclusively for flagship Live Mock Interviews.
  */
-export function useDrillVoice({ profileId, onFinalTranscript }: UseDrillVoiceOptions) {
+export function useDrillVoice({ onFinalTranscript }: UseDrillVoiceOptions) {
   const [isListening, setIsListening] = useState(false);
-  const [isConnecting, setIsConnecting] = useState(false);
   const [interimText, setInterimText] = useState("");
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speechSupported, setSpeechSupported] = useState(true);
 
   const onFinalRef = useRef(onFinalTranscript);
-  const wsRef = useRef<WebSocket | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
   const recognitionRef = useRef<any>(null);
-  const intentionalCloseRef = useRef(false);
-  const audioElRef = useRef<HTMLAudioElement | null>(null);
-  const ttsAbortRef = useRef<AbortController | null>(null);
+  const intentionalStopRef = useRef(false);
 
   useEffect(() => {
     onFinalRef.current = onFinalTranscript;
   }, [onFinalTranscript]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const win = window as unknown as {
+      SpeechRecognition?: new () => any;
+      webkitSpeechRecognition?: new () => any;
+    };
+    setSpeechSupported(Boolean(win.SpeechRecognition || win.webkitSpeechRecognition));
+  }, []);
+
   const stopSpeaking = useCallback(() => {
-    if (ttsAbortRef.current) {
-      ttsAbortRef.current.abort();
-      ttsAbortRef.current = null;
-    }
-    if (audioElRef.current) {
-      audioElRef.current.pause();
-      audioElRef.current.onended = null;
-      audioElRef.current.onerror = null;
-      audioElRef.current = null;
-    }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
   }, []);
 
-  const releaseMicResources = useCallback(() => {
-    if (processorRef.current) {
-      try {
-        processorRef.current.disconnect();
-      } catch {
-        /* ignore */
-      }
-      processorRef.current = null;
-    }
-    if (audioCtxRef.current) {
-      try {
-        void audioCtxRef.current.close();
-      } catch {
-        /* ignore */
-      }
-      audioCtxRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-  }, []);
-
   const stopListening = useCallback(() => {
-    intentionalCloseRef.current = true;
+    intentionalStopRef.current = true;
     setIsListening(false);
-    setIsConnecting(false);
     setInterimText("");
-
-    if (wsRef.current) {
-      try {
-        if (wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: "CloseStream" }));
-        }
-        wsRef.current.close();
-      } catch {
-        /* ignore */
-      }
-      wsRef.current = null;
-    }
-
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -102,25 +56,29 @@ export function useDrillVoice({ profileId, onFinalTranscript }: UseDrillVoiceOpt
       }
       recognitionRef.current = null;
     }
+  }, []);
 
-    releaseMicResources();
-  }, [releaseMicResources]);
+  const startListening = useCallback(() => {
+    if (recognitionRef.current) return;
+    stopSpeaking();
+    setVoiceError(null);
+    setInterimText("");
 
-  const startBrowserFallback = useCallback(() => {
     const win = window as unknown as {
       SpeechRecognition?: new () => any;
       webkitSpeechRecognition?: new () => any;
     };
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SR) {
-      setIsListening(false);
-      setIsConnecting(false);
-      setVoiceError("Voice input unavailable in this browser. You can type your answer below.");
+      setSpeechSupported(false);
+      setVoiceError(
+        "Browser voice recognition isn't supported in this browser (works best in Chrome, Edge, or Safari) — type your answer below."
+      );
       return;
     }
 
     try {
-      intentionalCloseRef.current = false;
+      intentionalStopRef.current = false;
       const rec = new SR();
       recognitionRef.current = rec;
       rec.continuous = true;
@@ -128,7 +86,6 @@ export function useDrillVoice({ profileId, onFinalTranscript }: UseDrillVoiceOpt
       rec.lang = "en-IN";
 
       rec.onstart = () => {
-        setIsConnecting(false);
         setIsListening(true);
         setVoiceError(null);
       };
@@ -146,205 +103,84 @@ export function useDrillVoice({ profileId, onFinalTranscript }: UseDrillVoiceOpt
             interim += piece;
           }
         }
-        if (interim) setInterimText(interim);
+        setInterimText(interim);
       };
 
       rec.onerror = (ev: any) => {
         if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-          setVoiceError("Microphone permission denied. Allow mic access or type below.");
-          intentionalCloseRef.current = true;
+          setVoiceError(
+            "Microphone permission denied — allow mic access in your browser bar or type below."
+          );
+          intentionalStopRef.current = true;
           setIsListening(false);
-          setIsConnecting(false);
+          recognitionRef.current = null;
+        } else if (ev.error === "audio-capture") {
+          setVoiceError("No microphone detected — check your audio input or type below.");
+          intentionalStopRef.current = true;
+          setIsListening(false);
+          recognitionRef.current = null;
         }
       };
 
       rec.onend = () => {
-        if (!intentionalCloseRef.current && recognitionRef.current === rec) {
+        if (!intentionalStopRef.current && recognitionRef.current === rec) {
           try {
             rec.start();
           } catch {
             setIsListening(false);
+            recognitionRef.current = null;
           }
         } else {
           setIsListening(false);
-          setIsConnecting(false);
+          if (recognitionRef.current === rec) {
+            recognitionRef.current = null;
+          }
         }
       };
 
       rec.start();
     } catch {
       setIsListening(false);
-      setIsConnecting(false);
-      setVoiceError("Could not start microphone. Please type your answer below.");
+      recognitionRef.current = null;
+      setVoiceError("Could not start browser voice input — please type your answer below.");
     }
-  }, []);
-
-  const startListening = useCallback(async () => {
-    if (wsRef.current || recognitionRef.current) return;
-
-    stopSpeaking();
-    intentionalCloseRef.current = false;
-    setVoiceError(null);
-    setInterimText("");
-    setIsConnecting(true);
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          sampleRate: 16000,
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-        },
-      });
-      streamRef.current = stream;
-
-      const audioCtx = new AudioContext({ sampleRate: 16000 });
-      audioCtxRef.current = audioCtx;
-
-      const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-      const qs = new URLSearchParams({ mode: "drill" });
-      if (profileId) qs.set("profile_id", profileId);
-      const wsUrl = `${baseUrl.replace(/^http/, "ws")}/api/stt/stream?${qs.toString()}`;
-
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      let opened = false;
-
-      ws.onopen = async () => {
-        opened = true;
-        if (intentionalCloseRef.current || wsRef.current !== ws) {
-          ws.close();
-          return;
-        }
-        setIsConnecting(false);
-        setIsListening(true);
-
-        if (audioCtx.state === "suspended") {
-          await audioCtx.resume();
-        }
-
-        const source = audioCtx.createMediaStreamSource(stream);
-        const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-        processorRef.current = processor;
-
-        processor.onaudioprocess = (ev) => {
-          if (ws.readyState !== WebSocket.OPEN) return;
-          const input = ev.inputBuffer.getChannelData(0);
-          const pcm16 = new Int16Array(input.length);
-          for (let i = 0; i < input.length; i++) {
-            const s = Math.max(-1, Math.min(1, input[i]));
-            pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-          }
-          ws.send(pcm16.buffer);
-        };
-
-        source.connect(processor);
-        processor.connect(audioCtx.destination);
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data);
-          if (msg.type === "transcript") {
-            const text = String(msg.transcript || "").trim();
-            if (!text) return;
-            if (msg.is_final) {
-              onFinalRef.current(text);
-              setInterimText("");
-            } else {
-              setInterimText(text);
-            }
-          } else if (msg.type === "error") {
-            console.warn("Drill Deepgram STT error:", msg.message);
-            ws.close();
-          }
-        } catch {
-          /* ignore non-JSON frames */
-        }
-      };
-
-      ws.onerror = () => {
-        if (!intentionalCloseRef.current) {
-          wsRef.current = null;
-          releaseMicResources();
-          startBrowserFallback();
-        }
-      };
-
-      ws.onclose = () => {
-        if (wsRef.current === ws) {
-          wsRef.current = null;
-        }
-        releaseMicResources();
-        if (!intentionalCloseRef.current && !opened) {
-          startBrowserFallback();
-        } else {
-          setIsListening(false);
-          setIsConnecting(false);
-          setInterimText("");
-        }
-      };
-    } catch (err: unknown) {
-      releaseMicResources();
-      const name = err instanceof DOMException ? err.name : "";
-      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-        setIsConnecting(false);
-        setIsListening(false);
-        setVoiceError("Microphone permission denied. Enable mic access or type below.");
-      } else {
-        startBrowserFallback();
-      }
-    }
-  }, [profileId, releaseMicResources, startBrowserFallback, stopSpeaking]);
+  }, [stopSpeaking]);
 
   const toggleListening = useCallback(() => {
-    if (isListening || isConnecting) {
+    if (isListening) {
       stopListening();
     } else {
-      void startListening();
+      startListening();
     }
-  }, [isConnecting, isListening, startListening, stopListening]);
+  }, [isListening, startListening, stopListening]);
 
   const speakPrompt = useCallback(
-    async (text: string, voice: string = "aura-orion-en") => {
+    (text: string) => {
       const clean = text.trim();
-      if (!clean) return;
-      stopSpeaking();
-      setIsSpeaking(true);
-
-      const controller = new AbortController();
-      ttsAbortRef.current = controller;
-
-      try {
-        const res = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/tts/`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: clean, voice }),
-            credentials: "include",
-            signal: controller.signal,
-          }
-        );
-        if (!res.ok) throw new Error("TTS unavailable");
-        const raw = await res.blob();
-        const url = URL.createObjectURL(new Blob([raw], { type: "audio/mpeg" }));
-        const audio = new Audio(url);
-        audioElRef.current = audio;
-        audio.onended = () => {
-          URL.revokeObjectURL(url);
-          setIsSpeaking(false);
-        };
-        audio.onerror = () => {
-          URL.revokeObjectURL(url);
-          setIsSpeaking(false);
-        };
-        await audio.play();
-      } catch {
-        setIsSpeaking(false);
+      if (!clean || typeof window === "undefined" || !("speechSynthesis" in window)) {
+        return;
       }
+      stopSpeaking();
+      const utterance = new SpeechSynthesisUtterance(clean);
+      const voices = window.speechSynthesis.getVoices();
+      const preferred =
+        voices.find(
+          (v) =>
+            /en-(IN|GB|US)/i.test(v.lang) &&
+            /natural|google|samantha|daniel|rishi|veena|moira/i.test(v.name)
+        ) || voices.find((v) => v.lang.toLowerCase().startsWith("en"));
+
+      if (preferred) utterance.voice = preferred;
+      utterance.lang = preferred?.lang || "en-IN";
+      utterance.rate = 1.02;
+      utterance.pitch = 1.0;
+
+      utterance.onstart = () => setIsSpeaking(true);
+      utterance.onend = () => setIsSpeaking(false);
+      utterance.onerror = () => setIsSpeaking(false);
+
+      setIsSpeaking(true);
+      window.speechSynthesis.speak(utterance);
     },
     [stopSpeaking]
   );
@@ -358,10 +194,10 @@ export function useDrillVoice({ profileId, onFinalTranscript }: UseDrillVoiceOpt
 
   return {
     isListening,
-    isConnecting,
     interimText,
     voiceError,
     isSpeaking,
+    speechSupported,
     startListening,
     stopListening,
     toggleListening,
