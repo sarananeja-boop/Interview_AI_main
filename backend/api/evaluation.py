@@ -54,7 +54,7 @@ async def get_evaluation(
         existing_eval = eval_result.scalar_one_or_none()
 
         if existing_eval:
-            if existing_eval.overall_score == 0.0 or not existing_eval.dimension_scores:
+            if existing_eval.overall_score is None or not existing_eval.dimension_scores:
                 # Delete broken evaluation and regenerate
                 await db.delete(existing_eval)
                 await db.commit()
@@ -65,11 +65,12 @@ async def get_evaluation(
                     "dimension_scores": existing_eval.dimension_scores,
                     "overall_score": existing_eval.overall_score,
                     "overall_assessment": existing_eval.overall_assessment or "",
-                    "weak_answers": existing_eval.weak_answers,
-                    "strengths": existing_eval.strengths,
-                    "improvement_plan": existing_eval.improvement_plan,
-                    "panel_perception": existing_eval.panel_perception,
-                    "candidate_potential": existing_eval.candidate_potential,
+                    "weak_answers": existing_eval.weak_answers or [],
+                    "strengths": existing_eval.strengths or [],
+                    "improvement_plan": existing_eval.improvement_plan or [],
+                    "panel_perception": existing_eval.panel_perception or "",
+                    "candidate_potential": existing_eval.candidate_potential or "",
+                    "high_risk_areas": existing_eval.high_risk_areas or [],
                     "behavioral_metrics": interview.behavioral_metrics or {},
                     "conversation_log": interview.conversation_log or [],
                     "created_at": str(existing_eval.created_at),
@@ -83,13 +84,14 @@ async def get_evaluation(
         profile_data = profile.parsed_profile if profile else {}
 
         # Build memory state from stored data
+        tracker = interview.contradiction_tracker or {}
         memory_state = {
             "turn_count": len(interview.conversation_log or []),
-            "pressure_level": 0.5,
-            "weak_answers": (interview.contradiction_tracker or {}).get("weak_answers", []),
-            "strong_answers": [],
-            "contradictions": (interview.contradiction_tracker or {}).get("contradictions", []),
-            "claims": (interview.contradiction_tracker or {}).get("claims", []),
+            "pressure_level": float(tracker.get("pressure_level", 0.5)),
+            "weak_answers": tracker.get("weak_answers", []),
+            "strong_answers": tracker.get("strong_answers", []),
+            "contradictions": tracker.get("contradictions", []),
+            "claims": tracker.get("claims", []),
         }
 
         # Generate evaluation
@@ -122,13 +124,14 @@ async def get_evaluation(
         evaluation = Evaluation(
             interview_id=interview_id,
             dimension_scores=eval_data.get("dimension_scores", []),
-            overall_score=eval_data.get("overall_score", 0),
+            overall_score=eval_data.get("overall_score", 0.0),
             overall_assessment=eval_data.get("overall_assessment", ""),
             weak_answers=eval_data.get("weak_answers", []),
             strengths=eval_data.get("strengths", []),
             improvement_plan=eval_data.get("improvement_plan", []),
             panel_perception=eval_data.get("panel_perception", ""),
             candidate_potential=eval_data.get("candidate_potential", ""),
+            high_risk_areas=eval_data.get("high_risk_areas", []),
         )
         try:
             db.add(evaluation)
@@ -146,11 +149,12 @@ async def get_evaluation(
                     "dimension_scores": existing.dimension_scores,
                     "overall_score": existing.overall_score,
                     "overall_assessment": existing.overall_assessment or "",
-                    "weak_answers": existing.weak_answers,
-                    "strengths": existing.strengths,
-                    "improvement_plan": existing.improvement_plan,
-                    "panel_perception": existing.panel_perception,
-                    "candidate_potential": existing.candidate_potential,
+                    "weak_answers": existing.weak_answers or [],
+                    "strengths": existing.strengths or [],
+                    "improvement_plan": existing.improvement_plan or [],
+                    "panel_perception": existing.panel_perception or "",
+                    "candidate_potential": existing.candidate_potential or "",
+                    "high_risk_areas": existing.high_risk_areas or [],
                     "behavioral_metrics": interview.behavioral_metrics or {},
                     "conversation_log": interview.conversation_log or [],
                     "created_at": str(existing.created_at),

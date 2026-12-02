@@ -63,6 +63,8 @@ class VisionMetrics(BaseModel):
     phone_violation: bool = False
     inappropriate_gesture: bool = False
     multiple_people_detected: bool = False
+    tab_switch_count: int = Field(default=0, ge=0, le=500)
+    paste_detected: bool = False
 
 class TelemetryRequest(BaseModel):
     interim_text: str = Field(default="", max_length=8000)

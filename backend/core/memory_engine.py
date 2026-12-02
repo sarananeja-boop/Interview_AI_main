@@ -66,8 +66,10 @@ class InterviewMemory:
             "closing": 0,
         }
         
-        # Vision Telemetry History
+        # Vision Telemetry History & Violation Interjection Cooldowns
         self.vision_history: list[dict] = []
+        self._last_phone_interjection_ts: float = 0.0
+        self._last_gesture_interjection_ts: float = 0.0
 
         # Current affairs and interest tracking
         self.interests: list[str] = []
@@ -217,6 +219,8 @@ class InterviewMemory:
         phone_violation = any(m.get("phone_violation", False) for m in history)
         inappropriate_gesture = any(m.get("inappropriate_gesture", False) for m in history)
         multiple_people_detected = any(m.get("multiple_people_detected", False) for m in history)
+        tab_switch_count = sum(int(m.get("tab_switch_count", 0) or 0) for m in history)
+        paste_detected = any(m.get("paste_detected", False) for m in history)
         
         return {
             "eye_contact_score": avg_eye_contact,
@@ -230,7 +234,9 @@ class InterviewMemory:
             "reclined_pct": avg_reclined_pct,
             "phone_violation": phone_violation,
             "inappropriate_gesture": inappropriate_gesture,
-            "multiple_people_detected": multiple_people_detected
+            "multiple_people_detected": multiple_people_detected,
+            "tab_switch_count": tab_switch_count,
+            "paste_detected": paste_detected,
         }
 
     def get_state(self) -> dict:
@@ -315,6 +321,8 @@ class InterviewMemory:
             "_consecutive_same_topic": getattr(self, "_consecutive_same_topic", 0),
             "vision_history": self.vision_history,
             "vision_summary": self.get_aggregated_vision_metrics(),
+            "_last_phone_interjection_ts": getattr(self, "_last_phone_interjection_ts", 0.0),
+            "_last_gesture_interjection_ts": getattr(self, "_last_gesture_interjection_ts", 0.0),
             "interests": getattr(self, "interests", []),
             "hometown_context": getattr(self, "hometown_context", {}),
             "current_affairs_context": getattr(self, "current_affairs_context", {}),
@@ -345,6 +353,8 @@ class InterviewMemory:
         mem._topic_history = data.get("_topic_history", [])
         mem._consecutive_same_topic = data.get("_consecutive_same_topic", 0)
         mem.vision_history = data.get("vision_history", [])
+        mem._last_phone_interjection_ts = float(data.get("_last_phone_interjection_ts", 0.0) or 0.0)
+        mem._last_gesture_interjection_ts = float(data.get("_last_gesture_interjection_ts", 0.0) or 0.0)
         mem.interests = data.get("interests", [])
         mem.hometown_context = data.get("hometown_context", {})
         mem.current_affairs_context = data.get("current_affairs_context", {})

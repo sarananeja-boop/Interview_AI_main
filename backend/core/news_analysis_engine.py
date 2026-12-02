@@ -8,6 +8,8 @@ logger = logging.getLogger(__name__)
 class PracticeQuestion(BaseModel):
     type: str = Field(..., description="Type of question: 'factual', 'analytical', 'opinion', 'cross-question'")
     question: str = Field(..., description="The interview question")
+    modelAnswer: str = Field(default="", description="A concise 2-3 sentence model answer specifically answering THIS question")
+    keyPoints: List[str] = Field(default_factory=list, description="2-4 key concepts or terms a strong answer should cover")
 
 class StoryAnalysis(BaseModel):
     factualSummary: List[str] = Field(..., description="2 to 4 concise factual bullets explaining what happened")

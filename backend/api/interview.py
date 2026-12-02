@@ -26,6 +26,16 @@ from models.interview import (
 router = APIRouter()
 
 
+async def _ensure_active_memory(interview_id: str, db: AsyncSession) -> bool:
+    """Ensure the interview's in-memory session is loaded, restoring from DB after restarts."""
+    from core.memory_engine import get_session, restore_session
+
+    if get_session(interview_id) is not None:
+        return True
+    restored = await restore_session(interview_id, db=db)
+    return restored is not None
+
+
 @router.post("/start")
 @limiter.limit("10/minute")
 async def start_interview(
@@ -136,6 +146,9 @@ async def respond_to_interviewer(
         raise HTTPException(status_code=404, detail="Interview not found")
     if interview.status != "active":
         raise HTTPException(status_code=400, detail="Interview is not active")
+
+    # Auto-restore session memory from DB if server restarted
+    await _ensure_active_memory(interview_id, db)
 
     # Get persona from panel config
     persona_key = (interview.panel_config or {}).get("persona", "skeptic")
@@ -273,6 +286,10 @@ async def end_interview(
     if not interview:
         raise HTTPException(status_code=404, detail="Interview not found")
 
+    # Auto-restore session from DB if server restarted before ending
+    if interview.status == "active":
+        await _ensure_active_memory(interview_id, db)
+
     try:
         final_state = interview_engine.end_interview(interview_id)
     except ValueError:
@@ -287,6 +304,8 @@ async def end_interview(
         "claims": final_state.get("claims", []),
         "contradictions": final_state.get("contradictions", []),
         "weak_answers": final_state.get("weak_answers", []),
+        "strong_answers": final_state.get("strong_answers", []),
+        "pressure_level": final_state.get("pressure_level", 0.5),
     }
     interview.behavioral_metrics = final_state.get("vision_summary", {})
     evict_interview_keywords(interview_id)
@@ -373,11 +392,7 @@ async def process_telemetry(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Process in-progress audio telemetry for interjections."""
-    # Verify the session is active in memory
-    if not interview_engine.get_interview_state(interview_id):
-        return TelemetryResponse(should_interject=False)
-        
+    """Process in-progress audio and vision telemetry for interjections."""
     # Verify the interview belongs to the current user
     result = await db.execute(
         select(Interview).where(Interview.id == interview_id, Interview.user_id == user.id)
@@ -385,7 +400,13 @@ async def process_telemetry(
     interview = result.scalar_one_or_none()
     if not interview:
         raise HTTPException(status_code=404, detail="Interview not found")
-        
+    if interview.status != "active":
+        return TelemetryResponse(should_interject=False)
+
+    # Auto-restore in-memory session if server restarted
+    if not await _ensure_active_memory(interview_id, db):
+        return TelemetryResponse(should_interject=False)
+
     result_telemetry = await interview_engine.process_telemetry(
         interview_id=interview_id,
         interim_text=req.interim_text,
@@ -393,5 +414,10 @@ async def process_telemetry(
         mumbling=req.mumbling,
         vision_metrics=req.vision_metrics.model_dump() if req.vision_metrics else None
     )
-    
+
+    # Persist updated vision/interjection state so it survives restarts
+    if req.vision_metrics or result_telemetry.get("should_interject"):
+        from core.memory_engine import persist_session
+        await persist_session(interview_id, db=db)
+
     return TelemetryResponse(**result_telemetry)

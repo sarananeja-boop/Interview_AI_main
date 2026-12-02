@@ -111,7 +111,11 @@ function SetupContent() {
     setError("");
     setLoading(true);
     try {
-      const data = await startInterview(profileId, persona, "iim_general");
+      const targetIim = persona !== "iim_general" ? persona.toUpperCase().replace("_", "-") : undefined;
+      const hometownVal = typeof parsed?.hometown === "string" && parsed.hometown.trim() ? parsed.hometown.trim() : undefined;
+      const stateVal = typeof parsed?.state === "string" && parsed.state.trim() ? parsed.state.trim() : undefined;
+      const interestsVal = Array.isArray(parsed?.interests) ? (parsed.interests as string[]) : [];
+      const data = await startInterview(profileId, persona, persona, targetIim, hometownVal, stateVal, interestsVal);
       router.push(`/interview/prepare?id=${data.interview_id}`);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to start interview");
@@ -241,9 +245,13 @@ function SetupContent() {
               <div className="profile-field">
                 <span className="field-label">Profile Type</span>
                 <div className="field-value">
-                  {(profile.candidate_type as Record<string, unknown>)?.type === "experienced"
-                    ? "Experienced Professional"
-                    : "Fresher"}
+                  {(() => {
+                    const ct = profile.candidate_type;
+                    const ctStr = typeof ct === "string" ? ct.toLowerCase() : String((ct as Record<string, unknown>)?.type || "").toLowerCase();
+                    if (ctStr === "experienced") return "Experienced Professional";
+                    if (ctStr) return ctStr.charAt(0).toUpperCase() + ctStr.slice(1);
+                    return "Fresher";
+                  })()}
                 </div>
               </div>
             </div>

@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { respondToInterviewer, endInterview, getInterview, ensureAuth, sendTelemetry } from "@/lib/api";
-import { initFaceLandmarker, initPoseLandmarker, initHandLandmarker, resetVisionSession, extractVisionMetrics, VisionMetricsSnapshot, initObjectDetector, detectPhone } from "./vision";
+import { initFaceLandmarker, initPoseLandmarker, initHandLandmarker, resetVisionSession, extractVisionMetrics, VisionMetricsSnapshot, initObjectDetector, detectPhone, consumePhoneViolation } from "./vision";
 
 interface Message {
   role: "interviewer" | "candidate";
@@ -73,18 +73,63 @@ function LiveContent() {
   const hasInitRef = useRef(false); // Prevent double-init (StrictMode)
   const speakRef = useRef<(text: string) => void>(() => {}); // Stable ref for speak
 
-  // Vision Refs
+  // Vision & Integrity Refs/State
   const faceIndicatorRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const visionBufferRef = useRef<VisionMetricsSnapshot[]>([]);
   const animationFrameRef = useRef<number | null>(null);
   const visionEnabledRef = useRef(false);
+  const [visionActive, setVisionActive] = useState(false);
   const videoStreamRef = useRef<MediaStream | null>(null);
   const [webcamActive, setWebcamActive] = useState(false);
+  const strictMonitoringRef = useRef(true);
+  const tabSwitchDeltaRef = useRef(0);
+  const [tabSwitchTotal, setTabSwitchTotal] = useState(0);
+  const pasteDetectedRef = useRef(false);
+  const [pasteFlagged, setPasteFlagged] = useState(false);
+  const [phoneAlerted, setPhoneAlerted] = useState(false);
+  const hasEndedRef = useRef(false);
+
+  // Sync user settings (Multi-Person Monitoring + Response Audio Mode) from SettingsModal
+  useEffect(() => {
+    const applyAppSettings = () => {
+      if (typeof window === "undefined") return;
+      const saved = localStorage.getItem("app_settings");
+      if (!saved) return;
+      try {
+        const parsed = JSON.parse(saved);
+        strictMonitoringRef.current = parsed.monitoring !== "standard";
+        if (parsed.audioMode === "text") {
+          setVoiceEnabled(false);
+        } else if (parsed.audioMode === "audio") {
+          setVoiceEnabled(true);
+        }
+      } catch {
+        /* ignore invalid settings JSON */
+      }
+    };
+    applyAppSettings();
+    window.addEventListener("settingsChanged", applyAppSettings);
+    return () => window.removeEventListener("settingsChanged", applyAppSettings);
+  }, []);
+
+  // Track tab switches (visibilitychange) while interview is active
+  useEffect(() => {
+    if (isComplete) return;
+    const onVisibilityChange = () => {
+      if (document.hidden && !isCompleteRef.current) {
+        tabSwitchDeltaRef.current += 1;
+        setTabSwitchTotal((c) => c + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [isComplete]);
 
   // Init FaceLandmarker + start webcam independently
   useEffect(() => {
     let cancelled = false;
+    hasEndedRef.current = false;
 
     async function startVision() {
       // Init MediaPipe face and object detection tasks
@@ -93,7 +138,10 @@ function LiveContent() {
       const pl = await initPoseLandmarker();
       const od = await initObjectDetector();
       const hl = await initHandLandmarker();
-      if ((lm || od || pl || hl) && !cancelled) visionEnabledRef.current = true;
+      if ((lm || od || pl || hl) && !cancelled) {
+        visionEnabledRef.current = true;
+        setVisionActive(true);
+      }
 
       // Start webcam (separate from mic)
       // Use 640x480 for reliable face detection — 320x240 causes FaceLandmarker
@@ -319,10 +367,10 @@ function LiveContent() {
             if (faceIndicatorRef.current) {
                if (metrics.face_visible) {
                  faceIndicatorRef.current.textContent = "Face Detected";
-                 faceIndicatorRef.current.className = "absolute top-2 left-2 px-2 py-1 rounded text-[10px] font-bold text-white bg-[var(--accent-success)]/80 backdrop-blur-md z-10";
+                 faceIndicatorRef.current.style.background = "rgba(22, 163, 74, 0.85)";
                } else {
                  faceIndicatorRef.current.textContent = "No Face Detected (Keep laptop in front)";
-                 faceIndicatorRef.current.className = "absolute top-2 left-2 px-2 py-1 rounded text-[10px] font-bold text-white bg-[var(--accent-danger)]/80 backdrop-blur-md z-10 animate-pulse";
+                 faceIndicatorRef.current.style.background = "rgba(220, 38, 38, 0.88)";
                }
             }
           }
@@ -348,6 +396,10 @@ function LiveContent() {
   }, []);
 
   const aggregateVisionBuffer = useCallback(() => {
+    const phoneViolation = phoneDetectedRef.current || consumePhoneViolation();
+    const tabSwitchDelta = tabSwitchDeltaRef.current;
+    const pasteDetected = pasteDetectedRef.current;
+
     let visionAgg = undefined;
     if (visionBufferRef.current.length > 0) {
       const buf = [...visionBufferRef.current];
@@ -388,11 +440,40 @@ function LiveContent() {
           : -1,
         shoulders_visible_pct: buf.filter(b => b.shoulders_visible).length / len,
         reclined_pct: buf.filter(b => b.reclined).length / len,
-        phone_violation: phoneDetectedRef.current,
+        phone_violation: phoneViolation,
         inappropriate_gesture: buf.some(v => v.inappropriate_gesture),
-        multiple_people_detected: buf.some(v => v.multiple_people_detected)
+        multiple_people_detected: strictMonitoringRef.current && buf.some(v => v.multiple_people_detected),
+        tab_switch_count: tabSwitchDelta,
+        paste_detected: pasteDetected,
       };
+    } else if (phoneViolation || tabSwitchDelta > 0 || pasteDetected) {
+      // Never drop integrity violations even if face/pose frames were unavailable
+      visionAgg = {
+        eye_contact_score: -1,
+        head_yaw: 0,
+        head_pitch: 0,
+        head_roll: 0,
+        posture_score: -1,
+        face_visible: false,
+        movement_stability: -1,
+        looking_down_while_speaking: false,
+        face_in_frame_pct: 0,
+        shoulder_alignment: -1,
+        shoulders_visible_pct: 0,
+        reclined_pct: 0,
+        phone_violation: phoneViolation,
+        inappropriate_gesture: false,
+        multiple_people_detected: false,
+        tab_switch_count: tabSwitchDelta,
+        paste_detected: pasteDetected,
+      };
+    }
+
+    if (visionAgg) {
       phoneDetectedRef.current = false;
+      tabSwitchDeltaRef.current = 0;
+      pasteDetectedRef.current = false;
+      if (phoneViolation) setPhoneAlerted(true);
     }
     return visionAgg;
   }, []);
@@ -672,7 +753,7 @@ function LiveContent() {
       const text = transcriptRef.current;
       const stutters = stutterRef.current;
 
-      if (text.trim().length > 20 || stutters > 2 || visionBufferRef.current.length > 0) {
+      if (text.trim().length > 20 || stutters > 2 || visionBufferRef.current.length > 0 || phoneDetectedRef.current || tabSwitchDeltaRef.current > 0 || pasteDetectedRef.current) {
         try {
           // Calculate aggregate vision metrics
           const visionAgg = aggregateVisionBuffer();
@@ -789,11 +870,25 @@ function LiveContent() {
     ]);
 
     try {
-      // Flush any remaining vision metrics before sending answer
+      // Flush any remaining vision/integrity metrics before sending answer
       const visionAgg = aggregateVisionBuffer();
       if (visionAgg) {
-        // Fire and forget to record metrics
-        sendTelemetry(interviewId, answer, 0, false, visionAgg).catch(() => {});
+        try {
+          const telRes = await sendTelemetry(interviewId, answer, 0, false, visionAgg);
+          if (telRes?.should_interject && telRes.interjection_message) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                role: "interviewer",
+                content: `[INTERRUPTED]: ${telRes.interjection_message}`,
+                stage: currentStage,
+                timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+              },
+            ]);
+          }
+        } catch {
+          /* non-blocking telemetry flush */
+        }
       }
 
       setRespondError(false);
@@ -845,7 +940,8 @@ function LiveContent() {
   };
 
   const handleEnd = async () => {
-    if (!interviewId) return;
+    if (!interviewId || hasEndedRef.current) return;
+    hasEndedRef.current = true;
     isCompleteRef.current = true; // Prevent any new audio from starting
     stopSTT(true);
     stopAllAudio(); // Fully stop all audio playback
@@ -919,10 +1015,22 @@ function LiveContent() {
 
   const handleRetry = async () => {
     if (!lastAnswerRef.current || !interviewId) return;
-    setInput(lastAnswerRef.current);
+    const retryAnswer = lastAnswerRef.current;
+    setInput(retryAnswer);
+    transcriptRef.current = retryAnswer;
     setRespondError(false);
-    // Remove the error message from messages
-    setMessages((prev) => prev.filter((m) => !m.content.startsWith("⏱") && !m.content.startsWith("⚠")));
+    // Remove trailing error notice AND the duplicate candidate bubble from the failed attempt
+    setMessages((prev) => {
+      const cleaned = prev.filter((m) => !m.content.startsWith("⏱") && !m.content.startsWith("⚠"));
+      if (
+        cleaned.length > 0 &&
+        cleaned[cleaned.length - 1].role === "candidate" &&
+        cleaned[cleaned.length - 1].content === retryAnswer
+      ) {
+        return cleaned.slice(0, -1);
+      }
+      return cleaned;
+    });
     // Re-trigger send on next tick
     setTimeout(() => handleSendRef.current(), 50);
   };
@@ -982,11 +1090,11 @@ function LiveContent() {
         {/* Status Indicator */}
         <div className="status-pill glass-panel layer-shadow">
           <div className="ping-dot-wrapper">
-            {visionEnabledRef.current && <span className="ping-ring" />}
-            <span className="ping-dot" style={{ background: visionEnabledRef.current ? 'var(--primary)' : 'var(--outline)' }} />
+            {visionActive && <span className="ping-ring" />}
+            <span className="ping-dot" style={{ background: visionActive ? 'var(--primary)' : 'var(--outline)' }} />
           </div>
           <span className="label-caps">
-            {visionEnabledRef.current ? "Vision Active" : "Vision Inactive"}
+            {visionActive ? "Vision Active" : "Vision Inactive"}
           </span>
         </div>
 
@@ -1114,11 +1222,39 @@ function LiveContent() {
           </div>
 
           <div className="detected-card glass-panel layer-shadow">
-            <h3 className="detected-title">Detected Info</h3>
+            <h3 className="detected-title">Session Status</h3>
             <div className="detected-tags">
-              <span className="detected-tag analyzing-tag">
-                <span className="material-symbols-outlined" style={{ fontSize: 14 }}>sync</span>Analyzing...
+              <span className="detected-tag">
+                <span className="material-symbols-outlined" style={{ fontSize: 14 }}>flag</span>
+                {stageLabels[currentStage] || currentStage}
               </span>
+              <span className="detected-tag">
+                <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
+                  {sttConnected ? "graphic_eq" : voiceEnabled ? "volume_up" : "keyboard"}
+                </span>
+                {sttConnected ? "Mic Live" : voiceEnabled ? "Voice Ready" : "Text Mode"}
+              </span>
+              {phoneAlerted ? (
+                <span className="detected-tag" style={{ color: "var(--error)", borderColor: "var(--error)" }}>
+                  <span className="material-symbols-outlined" style={{ fontSize: 14 }}>smartphone</span>
+                  Phone Flagged
+                </span>
+              ) : tabSwitchTotal > 0 ? (
+                <span className="detected-tag" style={{ color: "#d97706", borderColor: "#d97706" }}>
+                  <span className="material-symbols-outlined" style={{ fontSize: 14 }}>tab</span>
+                  Tab Switches: {tabSwitchTotal}
+                </span>
+              ) : pasteFlagged ? (
+                <span className="detected-tag" style={{ color: "#d97706", borderColor: "#d97706" }}>
+                  <span className="material-symbols-outlined" style={{ fontSize: 14 }}>content_paste</span>
+                  Paste Flagged
+                </span>
+              ) : (
+                <span className="detected-tag">
+                  <span className="material-symbols-outlined" style={{ fontSize: 14 }}>verified_user</span>
+                  Integrity Clear
+                </span>
+              )}
               {sending && (
                 <span className="detected-tag loading-tag">
                   {loadingText}
@@ -1320,6 +1456,13 @@ function LiveContent() {
                       lastTypingTimeRef.current = performance.now();
                       setInput(e.target.value);
                       transcriptRef.current = e.target.value;
+                    }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData("text") || "";
+                      if (pasted.trim().length >= 40) {
+                        pasteDetectedRef.current = true;
+                        setPasteFlagged(true);
+                      }
                     }}
                     onKeyDown={(e) => {
                       lastTypingTimeRef.current = performance.now();
@@ -2153,14 +2296,25 @@ function LiveContent() {
         /* ==================== RESPONSIVE ==================== */
         @media (max-width: 768px) {
           .telemetry-col {
-            display: none;
+            width: 100%;
+            min-width: 0;
+            height: auto;
+            gap: 12px;
           }
           .transcript-col {
-            display: none;
+            display: flex;
+            width: 100%;
+            min-width: 0;
+            min-height: 420px;
+            flex: 1;
           }
           .main-workspace {
             flex-direction: column;
-            padding: 96px 16px 32px 16px;
+            overflow-y: auto;
+            height: auto;
+            min-height: 100vh;
+            padding: 88px 16px 120px 16px;
+            gap: 16px;
           }
           .controls-bar {
             bottom: 16px;

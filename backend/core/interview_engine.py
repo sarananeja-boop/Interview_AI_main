@@ -12,6 +12,7 @@ The brain of the interview system. Manages:
 
 import json
 import logging
+import time
 from datetime import datetime, timezone
 
 from core.llm_provider import llm
@@ -94,9 +95,13 @@ class InterviewEngine:
         except Exception as e:
             logger.warning(f"Failed to fetch current affairs: {e}")
 
-        # Get persona
+        # Get persona and calibrate starting pressure from persona pressure_base
         persona = get_persona(persona_key)
         persona_prompt = build_persona_prompt(persona_key)
+        memory.pressure_level = round(
+            max(0.3, min(0.6, float(persona.get("pressure_base", 0.75)) * 0.55)),
+            2,
+        )
 
         # Get profile-specific questions for warmup stage
         warmup_questions = get_questions_for_profile(
@@ -383,18 +388,31 @@ class InterviewEngine:
             
         if vision_metrics:
             memory.record_vision_metrics(vision_metrics)
+            now_ts = time.time()
+            cooldown_seconds = 60.0
             if vision_metrics.get("phone_violation"):
                 memory.pressure_level = 1.0
-                return {
-                    "should_interject": True,
-                    "interjection_message": "Excuse me. I see a cell phone in your frame. Please put that away immediately. This is a formal interview and use of phones is strictly prohibited."
-                }
+                if now_ts - memory._last_phone_interjection_ts >= cooldown_seconds:
+                    memory._last_phone_interjection_ts = now_ts
+                    msg = (
+                        "Excuse me. I see a cell phone in your frame. Please put that away immediately. "
+                        "This is a formal interview and use of phones is strictly prohibited."
+                    )
+                    memory.add_turn("interviewer", f"[INTERRUPTED]: {msg}")
+                    return {
+                        "should_interject": True,
+                        "interjection_message": msg,
+                    }
             if vision_metrics.get("inappropriate_gesture"):
                 memory.pressure_level = 1.0
-                return {
-                    "should_interject": True,
-                    "interjection_message": "Excuse me, was that gesture really necessary? Maintain your professionalism."
-                }
+                if now_ts - memory._last_gesture_interjection_ts >= cooldown_seconds:
+                    memory._last_gesture_interjection_ts = now_ts
+                    msg = "Excuse me, was that gesture really necessary? Maintain your professionalism."
+                    memory.add_turn("interviewer", f"[INTERRUPTED]: {msg}")
+                    return {
+                        "should_interject": True,
+                        "interjection_message": msg,
+                    }
             
         # Hard rules for extreme behavioral signals
         if mumbling:

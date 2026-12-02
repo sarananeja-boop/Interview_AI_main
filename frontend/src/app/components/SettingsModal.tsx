@@ -10,7 +10,7 @@ interface SettingsModalProps {
 export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [settings, setSettings] = useState({
     monitoring: "strict",
-    audioMode: "text",
+    audioMode: "audio",
     theme: "warm",
     verbosity: "detailed"
   });

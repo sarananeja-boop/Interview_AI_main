@@ -10,14 +10,49 @@ as a ultra-fast backup.
 import asyncio
 import json
 import logging
+import re
 from typing import Type
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from config import settings
+from core.circuit_breaker import CircuitBreaker, CircuitOpenError
 
 logger = logging.getLogger(__name__)
+
+# Groq free-tier TPM ceiling guard (~8,000 TPM per model)
+GROQ_SAFE_INPUT_TOKEN_LIMIT = 5200
+_THINK_TAG_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", re.IGNORECASE)
+
+
+def _strip_think_blocks(text: str) -> str:
+    if not text:
+        return ""
+    return _THINK_TAG_RE.sub("", text).strip()
+
+
+def _estimate_payload_tokens(payload: dict) -> int:
+    """Fast heuristic (~4 chars/token) to avoid blowing Groq's 8k TPM ceiling."""
+    total_chars = 0
+    for msg in payload.get("messages", []) or []:
+        total_chars += len(str(msg.get("content", "")))
+    return total_chars // 4
+
+
+def _extract_and_validate_json(text: str, schema: Type[BaseModel] | None) -> dict:
+    cleaned = _strip_think_blocks(text)
+    match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned)
+    if match:
+        cleaned = match.group(1).strip()
+    else:
+        match = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", cleaned)
+        if match:
+            cleaned = match.group(1).strip()
+    parsed = json.loads(cleaned)
+    if schema is not None:
+        return schema.model_validate(parsed).model_dump()
+    return parsed
 
 
 class RateLimitError(Exception):
@@ -71,11 +106,33 @@ class LLMProvider:
             "X-Title": "IIM Interview Simulator",
         }
 
+        # Shared per-event-loop HTTP client pool & per-provider circuit breakers
+        self._http_client: httpx.AsyncClient | None = None
+        self._http_client_loop: asyncio.AbstractEventLoop | None = None
+        self.groq_circuit = CircuitBreaker(failure_threshold=3, recovery_timeout=30.0, name="groq")
+        self.openrouter_circuit = CircuitBreaker(failure_threshold=3, recovery_timeout=30.0, name="openrouter")
+        self.gemini_circuit = CircuitBreaker(failure_threshold=3, recovery_timeout=30.0, name="gemini")
+
         logger.info(
             f"LLM Provider initialized | "
             f"Interview: Groq ({self.groq_model}) → OpenRouter ({self.openrouter_model}) → Gemini ({self.gemini_eval_model}) | "
             f"Eval: Groq ({self.groq_eval_model}) → OpenRouter ({self.openrouter_eval_model}) → Gemini ({self.gemini_eval_model})"
         )
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        """Return a pooled httpx.AsyncClient bound to the current running event loop."""
+        loop = asyncio.get_running_loop()
+        if (
+            self._http_client is None
+            or self._http_client.is_closed
+            or self._http_client_loop is not loop
+        ):
+            self._http_client = httpx.AsyncClient(
+                timeout=35.0,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+            self._http_client_loop = loop
+        return self._http_client
 
     def _rotate_key(self):
         if not self.api_keys:
@@ -153,189 +210,203 @@ class LLMProvider:
             logger.debug(f"Token usage log error: {log_err}")
 
     async def _make_groq_request(self, payload: dict, model_override: str | None = None) -> dict:
-        """Make API request to Groq with automatic key rotation."""
+        """Make API request to Groq with automatic key rotation and circuit breaker."""
         if not self.groq_api_keys:
             raise RateLimitError("AI service rate limited and no GROQ_API_KEY is configured.")
 
-        target_model = model_override or self.groq_model
-        groq_payload = dict(payload)
-        groq_payload["model"] = target_model
+        async def _execute() -> dict:
+            target_model = model_override or self.groq_model
+            groq_payload = dict(payload)
+            groq_payload["model"] = target_model
 
-        attempts = len(self.groq_api_keys)
-        logger.info(f"⚡ Using Groq API ({target_model})...")
+            attempts = len(self.groq_api_keys)
+            logger.info(f"⚡ Using Groq API ({target_model})...")
+            client = self._get_http_client()
 
-        for attempt in range(attempts):
-            headers = {
-                "Authorization": f"Bearer {self.groq_api_key}",
-                "Content-Type": "application/json",
-            }
-            try:
-                async with httpx.AsyncClient(timeout=35) as client:
+            for attempt in range(attempts):
+                headers = {
+                    "Authorization": f"Bearer {self.groq_api_key}",
+                    "Content-Type": "application/json",
+                }
+                try:
                     response = await client.post(
                         "https://api.groq.com/openai/v1/chat/completions",
                         headers=headers,
                         json=groq_payload,
                     )
-                if response.status_code == 200:
-                    logger.info(f"✓ Groq API ({target_model}) request successful!")
-                    result = response.json()
-                    self._log_token_usage("groq", target_model, result, dict(response.headers))
-                    import re
-                    for choice in result.get("choices", []):
-                        content = choice.get("message", {}).get("content", "")
-                        if content and "<think>" in content:
-                            stripped = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
-                            choice["message"]["content"] = stripped
-                            logger.info("Stripped <think> block from Groq response.")
-                    return result
-                if response.status_code == 429 and attempt < attempts - 1:
-                    logger.warning(f"Groq hit rate limit on key {self.current_groq_key_idx+1}, rotating key... (attempt {attempt+1}/{attempts})")
-                    self._rotate_groq_key()
-                    await asyncio.sleep(0.5)
-                    continue
-                try:
-                    error_data = response.json()
-                    error_msg = error_data.get("error", {}).get("message", f"HTTP {response.status_code}")
-                except Exception:
-                    error_msg = f"HTTP {response.status_code}: {response.text}"
-                raise Exception(self._mask_key(f"Groq API error: {error_msg}"))
-            except Exception as e:
-                if attempt < attempts - 1 and ("timeout" in str(e).lower() or "429" in str(e) or "connection" in str(e).lower()):
-                    self._rotate_groq_key()
-                    await asyncio.sleep(0.5)
-                    continue
-                raise Exception(self._mask_key(f"Groq failed: {str(e)}"))
+                    if response.status_code == 200:
+                        logger.info(f"✓ Groq API ({target_model}) request successful!")
+                        result = response.json()
+                        self._log_token_usage("groq", target_model, result, dict(response.headers))
+                        for choice in result.get("choices", []):
+                            content = choice.get("message", {}).get("content", "")
+                            if content and "<think>" in content.lower():
+                                choice["message"]["content"] = _strip_think_blocks(content)
+                                logger.info("Stripped <think> block from Groq response.")
+                        return result
+                    if response.status_code == 429 and attempt < attempts - 1:
+                        logger.warning(f"Groq hit rate limit on key {self.current_groq_key_idx+1}, rotating key... (attempt {attempt+1}/{attempts})")
+                        self._rotate_groq_key()
+                        await asyncio.sleep(0.5)
+                        continue
+                    try:
+                        error_data = response.json()
+                        error_msg = error_data.get("error", {}).get("message", f"HTTP {response.status_code}")
+                    except Exception:
+                        error_msg = f"HTTP {response.status_code}: {response.text}"
+                    raise Exception(self._mask_key(f"Groq API error: {error_msg}"))
+                except Exception as e:
+                    if attempt < attempts - 1 and ("timeout" in str(e).lower() or "429" in str(e) or "connection" in str(e).lower()):
+                        self._rotate_groq_key()
+                        await asyncio.sleep(0.5)
+                        continue
+                    raise Exception(self._mask_key(f"Groq failed: {str(e)}"))
 
-        raise RateLimitError("AI services (Groq) are currently busy. Please try again in 15 seconds.")
+            raise RateLimitError("AI services (Groq) are currently busy. Please try again in 15 seconds.")
+
+        return await self.groq_circuit.call(_execute)
 
     async def _make_gemini_request(self, payload: dict) -> dict:
-        """Make API request to Gemini API."""
+        """Make API request to Gemini API through pooled client and circuit breaker."""
         if not self.gemini_api_key:
             raise RateLimitError("GEMINI_API_KEY is missing.")
 
-        gemini_payload = dict(payload)
-        req_model = payload.get("model", "")
-        if not req_model or not req_model.startswith("gemini"):
-            req_model = self.gemini_eval_model or "gemini-flash-lite-latest"
-        gemini_payload["model"] = req_model
+        async def _execute() -> dict:
+            gemini_payload = dict(payload)
+            req_model = payload.get("model", "")
+            if not req_model or not req_model.startswith("gemini"):
+                req_model = self.gemini_eval_model or "gemini-flash-lite-latest"
+            gemini_payload["model"] = req_model
 
-        headers = {
-            "Authorization": f"Bearer {self.gemini_api_key}",
-            "Content-Type": "application/json",
-        }
-        logger.info(f"⚡ Using Gemini API ({req_model})...")
+            headers = {
+                "Authorization": f"Bearer {self.gemini_api_key}",
+                "Content-Type": "application/json",
+            }
+            logger.info(f"⚡ Using Gemini API ({req_model})...")
+            client = self._get_http_client()
 
-        for attempt in range(2):
-            try:
-                async with httpx.AsyncClient(timeout=35) as client:
+            for attempt in range(2):
+                try:
                     response = await client.post(
                         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
                         headers=headers,
                         json=gemini_payload,
                     )
-                if response.status_code == 200:
-                    logger.info("✓ Gemini API request successful!")
-                    res_json = response.json()
-                    self._log_token_usage("gemini", req_model, res_json, dict(response.headers))
-                    return res_json
-                if response.status_code == 429 and attempt < 1:
-                    logger.warning(f"Gemini hit rate limit, retrying in 1s... (attempt {attempt+1}/2)")
-                    await asyncio.sleep(1)
-                    continue
-                try:
-                    error_data = response.json()
-                    error_msg = error_data.get("error", {}).get("message", f"HTTP {response.status_code}")
-                except Exception:
-                    error_msg = f"HTTP {response.status_code}: {response.text}"
-                raise Exception(self._mask_key(f"Gemini API error: {error_msg}"))
-            except Exception as e:
-                if attempt < 1 and ("timeout" in str(e).lower() or "429" in str(e) or "connection" in str(e).lower()):
-                    await asyncio.sleep(1)
-                    continue
-                raise Exception(self._mask_key(f"Gemini failed: {str(e)}"))
+                    if response.status_code == 200:
+                        logger.info("✓ Gemini API request successful!")
+                        res_json = response.json()
+                        self._log_token_usage("gemini", req_model, res_json, dict(response.headers))
+                        return res_json
+                    if response.status_code == 429 and attempt < 1:
+                        logger.warning(f"Gemini hit rate limit, retrying in 1s... (attempt {attempt+1}/2)")
+                        await asyncio.sleep(1)
+                        continue
+                    try:
+                        error_data = response.json()
+                        error_msg = error_data.get("error", {}).get("message", f"HTTP {response.status_code}")
+                    except Exception:
+                        error_msg = f"HTTP {response.status_code}: {response.text}"
+                    raise Exception(self._mask_key(f"Gemini API error: {error_msg}"))
+                except Exception as e:
+                    if attempt < 1 and ("timeout" in str(e).lower() or "429" in str(e) or "connection" in str(e).lower()):
+                        await asyncio.sleep(1)
+                        continue
+                    raise Exception(self._mask_key(f"Gemini failed: {str(e)}"))
 
-        raise RateLimitError("Gemini services are currently busy. Please try again in 15 seconds.")
+            raise RateLimitError("Gemini services are currently busy. Please try again in 15 seconds.")
+
+        return await self.gemini_circuit.call(_execute)
 
     async def _make_openrouter_request(self, payload: dict, model_override: str | None = None) -> dict:
-        """Make API request to OpenRouter with automatic key rotation."""
+        """Make API request to OpenRouter with automatic key rotation and circuit breaker."""
         if not self.api_keys:
             raise Exception("No OpenRouter API keys configured.")
 
-        target_model = model_override or self.openrouter_model
-        or_payload = dict(payload)
-        or_payload["model"] = target_model
+        async def _execute() -> dict:
+            target_model = model_override or self.openrouter_model
+            or_payload = dict(payload)
+            or_payload["model"] = target_model
 
-        logger.info(f"🦙 Using OpenRouter ({target_model})...")
+            logger.info(f"🦙 Using OpenRouter ({target_model})...")
+            client = self._get_http_client()
 
-        openrouter_attempts = max(len(self.api_keys), 2)
-        for attempt in range(openrouter_attempts):
-            request_headers = {
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-                "HTTP-Referer": "http://localhost:3000",
-                "X-Title": "IIM Interview Simulator",
-            }
-            try:
-                async with httpx.AsyncClient(timeout=35) as client:
+            openrouter_attempts = max(len(self.api_keys), 2)
+            for attempt in range(openrouter_attempts):
+                request_headers = {
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": "http://localhost:3000",
+                    "X-Title": "IIM Interview Simulator",
+                }
+                try:
                     response = await client.post(
                         f"{self.base_url}/chat/completions",
                         headers=request_headers,
                         json=or_payload,
                     )
 
-                if response.status_code == 200:
-                    logger.info(f"✓ OpenRouter ({target_model}) request successful!")
-                    res_json = response.json()
-                    self._log_token_usage("openrouter", target_model, res_json, dict(response.headers))
-                    return res_json
+                    if response.status_code == 200:
+                        logger.info(f"✓ OpenRouter ({target_model}) request successful!")
+                        res_json = response.json()
+                        self._log_token_usage("openrouter", target_model, res_json, dict(response.headers))
+                        return res_json
 
-                if response.status_code == 429:
-                    if attempt < openrouter_attempts - 1:
-                        logger.warning(f"OpenRouter key {attempt+1} rate limited. Rotating...")
+                    if response.status_code == 429:
+                        if attempt < openrouter_attempts - 1:
+                            logger.warning(f"OpenRouter key {attempt+1} rate limited. Rotating...")
+                            self._rotate_key()
+                            await asyncio.sleep(0.5)
+                            continue
+                        raise RateLimitError("OpenRouter rate limited on all keys.")
+
+                    try:
+                        error_data = response.json()
+                        error_msg = error_data.get("error", {}).get("message", f"HTTP {response.status_code}")
+                    except Exception:
+                        error_msg = f"HTTP {response.status_code}: {response.text}"
+                    raise Exception(self._mask_key(f"OpenRouter error: {error_msg}"))
+
+                except Exception as e:
+                    if attempt < openrouter_attempts - 1 and not isinstance(e, RateLimitError):
+                        logger.warning(f"OpenRouter attempt {attempt+1} failed ({self._mask_key(str(e))}). Rotating...")
                         self._rotate_key()
                         await asyncio.sleep(0.5)
                         continue
-                    raise RateLimitError("OpenRouter rate limited on all keys.")
+                    raise
 
-                try:
-                    error_data = response.json()
-                    error_msg = error_data.get("error", {}).get("message", f"HTTP {response.status_code}")
-                except Exception:
-                    error_msg = f"HTTP {response.status_code}: {response.text}"
-                raise Exception(self._mask_key(f"OpenRouter error: {error_msg}"))
+            raise RateLimitError("OpenRouter exhausted all attempts.")
 
-            except Exception as e:
-                if attempt < openrouter_attempts - 1 and not isinstance(e, RateLimitError):
-                    logger.warning(f"OpenRouter attempt {attempt+1} failed ({self._mask_key(str(e))}). Rotating...")
-                    self._rotate_key()
-                    await asyncio.sleep(0.5)
-                    continue
-                raise
+        return await self.openrouter_circuit.call(_execute)
 
     async def _make_request(self, payload: dict) -> dict:
-        """Route live interview requests:
-        Tier 1 (Free): Groq (qwen/qwen3.8-27b → openai/gpt-oss-120b → openai/gpt-oss-20b across all Groq keys)
-        Tier 2 (Cheap/Free): OpenRouter (Llama 3.3 70B across both OpenRouter keys)
-        Tier 3 (Worst-case Last Resort): Gemini (gemini-3.5-flash-lite using ₹1,000 balance ONLY if all above fail)
+        """Route live interview requests with Groq 8k-TPM guard:
+        Tier 1 (Free): Groq (skipped automatically if estimated prompt > 5,200 tokens)
+        Tier 2: OpenRouter (Llama 3.3 70B across keys)
+        Tier 3: Gemini (gemini-3.5-flash-lite)
         """
-        # Tier 1: Exhaust all free Groq models (each has its own separate 8,000 TPM bucket!)
-        groq_free_chain = [self.groq_model, "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
-        seen = set()
-        for g_model in groq_free_chain:
-            if not g_model or g_model in seen:
-                continue
-            seen.add(g_model)
-            try:
-                return await self._make_groq_request(payload, model_override=g_model)
-            except Exception as e_groq:
-                logger.warning(f"Groq ({g_model}) hit limit ({self._mask_key(str(e_groq))}). Trying next free option...")
+        est_tokens = _estimate_payload_tokens(payload)
+        if est_tokens <= GROQ_SAFE_INPUT_TOKEN_LIMIT:
+            groq_free_chain = [self.groq_model, "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+            seen = set()
+            for g_model in groq_free_chain:
+                if not g_model or g_model in seen:
+                    continue
+                seen.add(g_model)
+                try:
+                    return await self._make_groq_request(payload, model_override=g_model)
+                except CircuitOpenError:
+                    logger.warning("Groq circuit breaker OPEN — fast-failing to OpenRouter.")
+                    break
+                except Exception as e_groq:
+                    logger.warning(f"Groq ({g_model}) hit limit ({self._mask_key(str(e_groq))}). Trying next free option...")
+        else:
+            logger.info(f"Skipping Groq free tier (estimated prompt {est_tokens} tokens > {GROQ_SAFE_INPUT_TOKEN_LIMIT} TPM guard); routing directly to OpenRouter.")
 
         # Tier 2: OpenRouter (Key 1 -> Key 2)
         try:
             return await self._make_openrouter_request(payload, model_override=self.openrouter_model)
         except Exception as e_or:
             logger.warning(f"All Groq & OpenRouter options failed ({self._mask_key(str(e_or))}). Using LAST RESORT Gemini ({self.gemini_eval_model})...")
-            # Tier 3 (Last Resort): Gemini 3.5 Flash-Lite (₹1,000 balance)
             return await self._make_gemini_request(payload)
 
 
@@ -386,28 +457,16 @@ class LLMProvider:
                     continue
                 raise Exception("Interview engine error: LLM returned no valid response. Try again.")
 
-            text = data["choices"][0]["message"]["content"]
-
-            # Remove any internal thought processes (e.g. from qwen reasoning models)
-            import re
-            text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL).strip()
+            text = _strip_think_blocks(data["choices"][0]["message"]["content"] or "")
 
             if schema is not None:
-                text = text.strip() if text else ""
-                match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
-                if match:
-                    text = match.group(1).strip()
-                else:
-                    match = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", text)
-                    if match:
-                        text = match.group(1).strip()
                 try:
-                    return json.loads(text)
-                except json.JSONDecodeError as e:
+                    return _extract_and_validate_json(text, schema)
+                except (json.JSONDecodeError, ValidationError) as e:
                     if attempt == 0:
-                        logger.warning(f"JSON decode failed, retrying generation. Error: {e}")
+                        logger.warning(f"JSON decode/validation failed, retrying generation. Error: {e}")
                         continue
-                    logger.error(f"Failed to parse JSON: {e}\nRaw text: {text}")
+                    logger.error(f"Failed to parse/validate JSON: {e}\nRaw text: {text[:500]}")
                     raise Exception("LLM returned malformed JSON that could not be parsed.")
             else:
                 return text
@@ -461,28 +520,16 @@ class LLMProvider:
                     continue
                 raise Exception("Interview engine error: LLM returned no valid response. Try again.")
 
-            text = data["choices"][0]["message"]["content"]
-            
-            # Remove any internal thought processes (e.g. from qwen reasoning models)
-            import re
-            text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL).strip()
+            text = _strip_think_blocks(data["choices"][0]["message"]["content"] or "")
 
             if schema is not None:
-                text = text.strip() if text else ""
-                match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
-                if match:
-                    text = match.group(1).strip()
-                else:
-                    match = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", text)
-                    if match:
-                        text = match.group(1).strip()
                 try:
-                    return json.loads(text)
-                except json.JSONDecodeError as e:
+                    return _extract_and_validate_json(text, schema)
+                except (json.JSONDecodeError, ValidationError) as e:
                     if attempt == 0:
-                        logger.warning(f"JSON decode failed in history, retrying generation. Error: {e}")
+                        logger.warning(f"JSON decode/validation failed in history, retrying generation. Error: {e}")
                         continue
-                    logger.error(f"Failed to parse JSON in history generate: {e}\nRaw text: {text}")
+                    logger.error(f"Failed to parse/validate JSON in history generate: {e}\nRaw text: {text[:500]}")
                     raise Exception("LLM returned malformed JSON that could not be parsed.")
             else:
                 return text
@@ -537,22 +584,12 @@ class LLMProvider:
                         continue
                     raise Exception("News LLM returned no choices.")
 
-                text = data["choices"][0]["message"].get("content") or ""
-                import re
-                text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+                text = _strip_think_blocks(data["choices"][0]["message"].get("content") or "")
 
                 if schema is not None:
-                    text = text.strip()
-                    match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
-                    if match:
-                        text = match.group(1).strip()
-                    else:
-                        match = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", text)
-                        if match:
-                            text = match.group(1).strip()
                     try:
-                        return json.loads(text)
-                    except json.JSONDecodeError as e:
+                        return _extract_and_validate_json(text, schema)
+                    except (json.JSONDecodeError, ValidationError) as e:
                         if attempt < 1:
                             continue
                         raise Exception(f"News LLM returned malformed JSON: {e}")
@@ -598,16 +635,23 @@ class LLMProvider:
             schema_json = json.dumps(schema.model_json_schema(), indent=2)
             messages[0]["content"] += f"\n\nYou MUST respond with valid JSON matching this schema:\n```json\n{schema_json}\n```\nRespond ONLY with the JSON object, no markdown fences or extra text."
 
+        est_tokens = _estimate_payload_tokens(payload)
         for attempt in range(2):
             try:
                 data = None
-                # Tier 1 (Free): Try Groq openai/gpt-oss-120b, then Groq qwen/qwen3.8-27b
-                for g_eval_model in [self.groq_eval_model, self.groq_model]:
-                    try:
-                        data = await self._make_groq_request(payload, model_override=g_eval_model)
-                        break
-                    except Exception as e_groq:
-                        logger.warning(f"Groq eval ({g_eval_model}) hit limit ({self._mask_key(str(e_groq))}). Trying next...")
+                # Tier 1 (Free): Try Groq only when prompt fits safely under Groq's 8k TPM ceiling
+                if est_tokens <= GROQ_SAFE_INPUT_TOKEN_LIMIT:
+                    for g_eval_model in [self.groq_eval_model, self.groq_model]:
+                        try:
+                            data = await self._make_groq_request(payload, model_override=g_eval_model)
+                            break
+                        except CircuitOpenError:
+                            logger.warning("Groq circuit breaker OPEN — skipping Groq for eval.")
+                            break
+                        except Exception as e_groq:
+                            logger.warning(f"Groq eval ({g_eval_model}) hit limit ({self._mask_key(str(e_groq))}). Trying next...")
+                else:
+                    logger.info(f"Skipping Groq eval free tier (estimated prompt {est_tokens} tokens > {GROQ_SAFE_INPUT_TOKEN_LIMIT} TPM guard).")
 
                 # Tier 2: OpenRouter (qwen/qwen3-235b-a22b-2507 across both keys)
                 if data is None:
@@ -615,7 +659,6 @@ class LLMProvider:
                         data = await self._make_openrouter_request(payload, model_override=self.openrouter_eval_model)
                     except Exception as e_or:
                         logger.warning(f"All Groq & OpenRouter eval options failed ({self._mask_key(str(e_or))}). Falling back to LAST RESORT Gemini ({self.gemini_eval_model})...")
-                        # Tier 3 (Worst-case Last Resort): Gemini 3.5 Flash-Lite (₹1,000 balance)
                         gemini_payload = dict(payload)
                         gemini_payload["model"] = self.gemini_eval_model
                         data = await self._make_gemini_request(gemini_payload)
@@ -628,26 +671,16 @@ class LLMProvider:
                         continue
                     raise Exception("Evaluation engine error: LLM returned no valid response.")
 
-                text = data["choices"][0]["message"].get("content") or ""
-                import re
-                text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+                text = _strip_think_blocks(data["choices"][0]["message"].get("content") or "")
 
                 if schema is not None:
-                    text = text.strip()
-                    match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
-                    if match:
-                        text = match.group(1).strip()
-                    else:
-                        match = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", text)
-                        if match:
-                            text = match.group(1).strip()
                     try:
-                        return json.loads(text)
-                    except json.JSONDecodeError as e:
+                        return _extract_and_validate_json(text, schema)
+                    except (json.JSONDecodeError, ValidationError) as e:
                         if attempt < 1:
-                            logger.warning(f"Eval JSON decode failed, retrying. Error: {e}")
+                            logger.warning(f"Eval JSON decode/validation failed, retrying. Error: {e}")
                             continue
-                        logger.error(f"Eval failed to parse JSON: {e}\nRaw: {text[:500]}")
+                        logger.error(f"Eval failed to parse/validate JSON: {e}\nRaw: {text[:500]}")
                         raise Exception("Evaluation LLM returned malformed JSON.")
                 else:
                     return text

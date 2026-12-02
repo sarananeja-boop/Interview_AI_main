@@ -1,5 +1,11 @@
 import { FaceLandmarker, PoseLandmarker, HandLandmarker, FilesetResolver, ObjectDetector } from "@mediapipe/tasks-vision";
 import { computePostureFrame } from "./posture";
+import {
+  BoundingBox,
+  evaluatePhoneDetections,
+  PhoneViolationTracker,
+  RawDetection,
+} from "./phone_detection";
 
 // Globally intercept console.error/console.warn to block MediaPipe WASM internal logs from triggering Next.js error overlays in development
 if (typeof window !== "undefined") {
@@ -161,12 +167,20 @@ export interface VisionMetricsSnapshot {
   shoulders_visible: boolean;
 }
 
+// Simple moving average for stability tracking + phone detection context
+let lastBboxCenter: { x: number, y: number } | null = null;
+let lastFaceBox: BoundingBox | null = null;
+const phoneTracker = new PhoneViolationTracker(5, 3);
+
 export function resetVisionSession() {
   lastBboxCenter = null;
+  lastFaceBox = null;
+  phoneTracker.reset();
 }
 
-// Simple moving average for stability tracking
-let lastBboxCenter: { x: number, y: number } | null = null;
+export function consumePhoneViolation(): boolean {
+  return phoneTracker.consumeViolation();
+}
 
 // Diagnostic counter for face detection failures
 let faceDetectionFailCount = 0;
@@ -214,6 +228,21 @@ export function extractVisionMetrics(videoElement: HTMLVideoElement, timestamp: 
       multiple_people_detected = true;
     }
     const landmarks = results.faceLandmarks[0];
+
+    // Cache pixel-space face bounding box for ear-held phone proximity checks
+    let minX = 1, minY = 1, maxX = 0, maxY = 0;
+    for (const pt of landmarks) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    lastFaceBox = {
+      xMin: minX * videoElement.videoWidth,
+      yMin: minY * videoElement.videoHeight,
+      xMax: maxX * videoElement.videoWidth,
+      yMax: maxY * videoElement.videoHeight,
+    };
 
     // Head Orientation (approximate based on nose and eye points)
     const nose = landmarks[1];
@@ -287,6 +316,7 @@ export function extractVisionMetrics(videoElement: HTMLVideoElement, timestamp: 
       );
     }
     lastBboxCenter = null;
+    lastFaceBox = null;
   }
 
   // Pose/Shoulder tracking
@@ -414,28 +444,36 @@ export function detectPhone(videoElement: HTMLVideoElement, timestamp: number): 
 
   try {
     const results = objectDetector.detectForVideo(videoElement, timestamp);
+    const mapped: RawDetection[] = [];
     if (results && results.detections) {
       for (const detection of results.detections) {
         if (detection.categories && detection.categories.length > 0) {
           const category = detection.categories[0];
-          const label = category.categoryName.toLowerCase();
-          
-          // Debug log removed to prevent console spam
-          
-          // Match "cell phone", "phone", "mobile phone", "telephone" with high confidence
-          if (
-            (label.includes("phone") || 
-            label === "cell phone" || 
-            label === "telephone" || 
-            label === "mobile phone") &&
-            category.score > 0.85
-          ) {
-            console.warn("CELL PHONE DETECTED in webcam!", category.score);
-            return true;
-          }
+          const bb = detection.boundingBox;
+          mapped.push({
+            label: category.categoryName || "",
+            score: category.score || 0,
+            bbox: bb
+              ? {
+                  xMin: bb.originX,
+                  yMin: bb.originY,
+                  xMax: bb.originX + bb.width,
+                  yMax: bb.originY + bb.height,
+                }
+              : undefined,
+          });
         }
       }
     }
+
+    const evalRes = evaluatePhoneDetections(mapped, lastFaceBox);
+    const confirmed = phoneTracker.recordCheck(evalRes.detected);
+    if (confirmed) {
+      console.warn(
+        `CELL PHONE CONFIRMED in webcam (${evalRes.reason}, score=${evalRes.confidence.toFixed(2)})`
+      );
+    }
+    return confirmed;
   } catch (err) {
     console.warn("ObjectDetector runtime error:", err);
   } finally {

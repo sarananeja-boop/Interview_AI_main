@@ -45,7 +45,7 @@ async def init_db():
     alembic_cfg.set_main_option("script_location", os.path.join(os.path.dirname(__file__), "..", "alembic"))
     
     import asyncio
-    # await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
+    await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
 
 
 async def get_db() -> AsyncSession:

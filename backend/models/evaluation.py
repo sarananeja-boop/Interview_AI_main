@@ -11,13 +11,6 @@ class DimensionScore(BaseModel):
     reasoning: str = Field(description="Brief justification for the score")
 
 
-class EvaluationResult(BaseModel):
-    """Full structured evaluation output from the scoring engine."""
-    dimension_scores: list[DimensionScore] = Field(
-        description="12 scoring dimensions"
-    )
-    overall_score: float = Field(ge=0, le=10, description="Weighted overall out of 10")
-    overall_assessment: str = Field(description="2-3 sentence overall assessment")
 class WeakAnswer(BaseModel):
     turn_number: int | None = Field(None, description="The conversation turn number")
     original: str = Field(description="The original answer from the candidate")

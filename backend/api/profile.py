@@ -522,8 +522,7 @@ async def get_profile_analytics(
 
     for interview, evaluation in rows:
         score = evaluation.overall_score
-        if score is not None:
-            all_scores.append(score)
+        is_abandoned = score is None or score <= 0.0
 
         score_history.append({
             "interview_id": interview.id,
@@ -533,34 +532,43 @@ async def get_profile_analytics(
             "panel": (interview.panel_config or {}).get("persona", "general"),
         })
 
-        # Aggregate dimension scores
-        if evaluation.dimension_scores:
-            for dim in evaluation.dimension_scores:
-                dim_name = dim.get("dimension", "")
-                dim_score = dim.get("score")
-                if dim_name and dim_score is not None:
-                    dimension_totals.setdefault(dim_name, []).append(float(dim_score))
+        # Exclude incomplete/abandoned (0.0) sessions from aggregate averages
+        if not is_abandoned:
+            all_scores.append(score)
+            if evaluation.dimension_scores:
+                for dim in evaluation.dimension_scores:
+                    dim_name = dim.get("dimension", "")
+                    dim_score = dim.get("score")
+                    if dim_name and dim_score is not None:
+                        dimension_totals.setdefault(dim_name, []).append(float(dim_score))
 
-        # Aggregate SWOT source data
+    # Aggregate SWOT newest-first so insights reflect recent performance, not oldest sessions
+    for interview, evaluation in reversed(rows):
+        if evaluation.overall_score is not None and evaluation.overall_score <= 0.0:
+            continue
+
         if evaluation.strengths:
             for s in evaluation.strengths:
                 text = s.get("strength", "") if isinstance(s, dict) else str(s)
-                if text: all_strengths.append(text)
+                if text:
+                    all_strengths.append(text)
 
         if evaluation.weak_answers:
             for w in evaluation.weak_answers:
                 text = w.get("issue", "") if isinstance(w, dict) else str(w)
-                if text: all_weaknesses.append(text)
+                if text:
+                    all_weaknesses.append(text)
 
         if evaluation.improvement_plan:
             for item in evaluation.improvement_plan:
-                if item: all_improvements.append(str(item))
+                if item:
+                    all_improvements.append(str(item))
 
-        # high_risk_areas may not exist on older evaluations
         high_risks = getattr(evaluation, "high_risk_areas", None)
         if high_risks:
             for h in high_risks:
-                if h: all_high_risks.append(str(h))
+                if h:
+                    all_high_risks.append(str(h))
 
     # --- Dimension averages ---
     dimension_averages = {

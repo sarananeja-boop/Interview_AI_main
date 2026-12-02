@@ -14,12 +14,15 @@ import sys
 import os
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-# Import Base and all models so Alembic can detect them
+# Import Base, Settings, and all models so Alembic can detect them
+from config import settings
 from db.base import Base
 import db.tables  # noqa: F401 — registers models with Base.metadata
 
 # Alembic Config object
 config = context.config
+# Always use the configured DATABASE_URL (supports env overrides & test DBs)
+config.set_main_option("sqlalchemy.url", os.environ.get("ALEMBIC_DATABASE_URL") or settings.DATABASE_URL)
 
 # Set up logging from alembic.ini
 if config.config_file_name is not None:

@@ -95,6 +95,7 @@ class Evaluation(Base):
     improvement_plan: Mapped[list] = mapped_column(JSON, nullable=True)
     panel_perception: Mapped[str] = mapped_column(EncryptedText, nullable=True)
     candidate_potential: Mapped[str] = mapped_column(EncryptedText, nullable=True)
+    high_risk_areas: Mapped[list] = mapped_column(EncryptedJSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
     # Relationships

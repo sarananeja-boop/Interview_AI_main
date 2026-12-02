@@ -22,6 +22,66 @@ logger = logging.getLogger(__name__)
 # Max retries for incomplete/malformed evaluation output
 MAX_EVAL_RETRIES = 2
 
+# Explicit 1.5x substance vs 1.0x delivery dimension weighting
+SUBSTANCE_DIMENSIONS = frozenset({
+    "logical_structure",
+    "technical_depth",
+    "business_awareness",
+    "answer_precision",
+    "authenticity",
+    "leadership_presence",
+})
+DELIVERY_DIMENSIONS = frozenset(SCORING_DIMENSIONS) - SUBSTANCE_DIMENSIONS
+
+
+def compute_weighted_overall_score(dimensions: list[dict]) -> float:
+    """Deterministically compute overall_score (1.5x substance, 1.0x delivery)."""
+    weighted_sum = 0.0
+    total_weight = 0.0
+    for d in dimensions:
+        dim_name = d.get("dimension", "")
+        raw_score = d.get("score")
+        if dim_name not in SCORING_DIMENSIONS or not isinstance(raw_score, (int, float)):
+            continue
+        clamped = max(0.0, min(10.0, float(raw_score)))
+        weight = 1.5 if dim_name in SUBSTANCE_DIMENSIONS else 1.0
+        weighted_sum += clamped * weight
+        total_weight += weight
+    if total_weight <= 0:
+        return 0.0
+    return round(weighted_sum / total_weight, 1)
+
+
+def _build_incomplete_evaluation(num_candidate_responses: int) -> dict:
+    """Return a deterministic, honest evaluation when fewer than 2 answers exist."""
+    return {
+        "dimension_scores": [
+            {
+                "dimension": dim,
+                "score": 0.0,
+                "reasoning": (
+                    f"Session ended with only {num_candidate_responses} candidate response(s) — "
+                    "insufficient evidence to score this dimension."
+                ),
+            }
+            for dim in SCORING_DIMENSIONS
+        ],
+        "overall_score": 0.0,
+        "overall_assessment": (
+            f"Incomplete interview session ({num_candidate_responses} answer(s) recorded). "
+            "Complete at least 3–5 questions to receive a calibrated panel evaluation."
+        ),
+        "weak_answers": [],
+        "strengths": [],
+        "improvement_plan": [
+            "Complete at least 5–8 interview turns before ending the session so the panel can evaluate depth, structure, and composure.",
+            "Test your microphone and webcam on the Prepare screen before starting.",
+        ],
+        "panel_perception": "Candidate exited before substantive questioning began.",
+        "candidate_potential": "Unable to assess reliably from an incomplete transcript.",
+        "high_risk_areas": [],
+    }
+
 
 def _detect_broken_webcam(behavioral_metrics: dict | None) -> bool:
     """
@@ -90,42 +150,40 @@ def _validate_and_repair_evaluation(eval_data: dict) -> tuple[dict, list[str]]:
     
     present_dims = {d.get("dimension") for d in dimensions}
     missing_dims = [d for d in SCORING_DIMENSIONS if d not in present_dims]
-    
+    eval_data["_raw_present_dim_count"] = len(present_dims)
+
     if missing_dims:
         issues.append(f"Missing {len(missing_dims)} dimensions: {missing_dims}")
-        
-        # Calculate fallback score from existing dimensions
-        existing_scores = [d.get("score", 5.0) for d in dimensions if isinstance(d.get("score"), (int, float))]
-        fallback_score = sum(existing_scores) / len(existing_scores) if existing_scores else 5.0
-        
-        # Add missing dimensions with fallback
+        # Never fabricate a 5.0 average score for omitted dimensions
         for dim in missing_dims:
             dimensions.append({
                 "dimension": dim,
-                "score": round(fallback_score, 1),
-                "reasoning": f"Score interpolated from other dimensions ({fallback_score:.1f}/10). The evaluator did not provide a specific assessment for this dimension."
+                "score": 0.0,
+                "reasoning": "Not assessed by evaluator due to insufficient evidence in the transcript.",
             })
-    
-    # Remove duplicate dimensions (keep first occurrence)
+
+    # Clamp scores into [0, 10] and remove duplicate dimensions (keep first occurrence)
     seen = set()
     deduped = []
     for d in dimensions:
         dim_name = d.get("dimension", "")
         if dim_name not in seen:
             seen.add(dim_name)
+            if isinstance(d.get("score"), (int, float)):
+                d["score"] = round(max(0.0, min(10.0, float(d["score"]))), 1)
+            else:
+                d["score"] = 0.0
             deduped.append(d)
     if len(deduped) < len(dimensions):
         issues.append(f"Removed {len(dimensions) - len(deduped)} duplicate dimensions")
     dimensions = deduped
-    
+
     eval_data["dimension_scores"] = dimensions
-    
-    # --- Validate overall_score ---
-    overall = eval_data.get("overall_score")
-    if not isinstance(overall, (int, float)) or overall < 0 or overall > 10:
-        scores = [d.get("score", 5.0) for d in dimensions if isinstance(d.get("score"), (int, float))]
-        eval_data["overall_score"] = round(sum(scores) / len(scores), 1) if scores else 5.0
-        issues.append(f"Recalculated overall_score from dimensions: {eval_data['overall_score']}")
+
+    # --- Always compute overall_score deterministically (1.5x substance, 1.0x delivery) ---
+    computed_overall = compute_weighted_overall_score(dimensions)
+    if eval_data.get("overall_score") != computed_overall:
+        eval_data["overall_score"] = computed_overall
     
     # --- Validate required string fields ---
     if not eval_data.get("overall_assessment") or len(str(eval_data.get("overall_assessment", ""))) < 20:
@@ -166,23 +224,23 @@ def _validate_and_repair_evaluation(eval_data: dict) -> tuple[dict, list[str]]:
 
 def _is_evaluation_critically_incomplete(eval_data: dict) -> bool:
     """Check if the evaluation is so incomplete it needs a full retry."""
-    dimensions = eval_data.get("dimension_scores", [])
+    raw_present = eval_data.get("_raw_present_dim_count", len(eval_data.get("dimension_scores", [])))
     strengths = eval_data.get("strengths", [])
     weak_answers = eval_data.get("weak_answers", [])
     improvement_plan = eval_data.get("improvement_plan", [])
-    
-    # Missing more than half the dimensions = critically incomplete
-    if len(dimensions) < 6:
+
+    # Missing more than 2 dimensions before repair = retry
+    if raw_present < 10:
         return True
-    
+
     # Zero strengths AND zero weak answers = LLM basically didn't analyze the transcript
     if len(strengths) == 0 and len(weak_answers) == 0:
         return True
-    
+
     # No improvement plan at all
     if len(improvement_plan) == 0:
         return True
-    
+
     return False
 
 
@@ -208,9 +266,15 @@ async def evaluate_interview(
     conversation_text = _format_conversation(conversation_log)
     memory_summary = _format_memory_summary(memory_state)
     
-    # Count candidate turns for context
+    # Count candidate turns for minimum-turn calibration guard
     candidate_turns = [t for t in conversation_log if t.get("role") == "candidate"]
     num_candidate_responses = len(candidate_turns)
+
+    if num_candidate_responses < 2:
+        logger.info(
+            f"Skipping LLM evaluation: only {num_candidate_responses} candidate response(s) recorded."
+        )
+        return _build_incomplete_evaluation(num_candidate_responses)
 
     system_prompt = f"""You are a neutral, fair, and balanced senior IIM interview evaluation system. You have just observed a complete mock interview and must produce an accurate, objective evaluation. You should provide constructive criticism without being overly harsh or lenient.
 
@@ -295,6 +359,8 @@ CRITICAL RULES:
         face_left = behavioral_metrics.get("total_telemetry_windows", 1) * (1 - behavioral_metrics.get("face_visible_pct", 1))
         looking_down_count = behavioral_metrics.get("looking_down_count", 0)
         multiple_people_detected = behavioral_metrics.get("multiple_people_detected", False)
+        tab_switch_count = int(behavioral_metrics.get("tab_switch_count", 0) or 0)
+        paste_detected = bool(behavioral_metrics.get("paste_detected", False))
         
         behavioral_context = f"""
 BEHAVIORAL OBSERVATIONS (from webcam analysis — use to COMPLEMENT your scoring, not as standalone):
@@ -305,12 +371,16 @@ BEHAVIORAL OBSERVATIONS (from webcam analysis — use to COMPLEMENT your scoring
 - Face Stability: {avg_stability:.1f}% (low means high fidgeting or nervousness)
 - Face Left Frame: ~{int(face_left)} times (could indicate checking notes)
 - Looking Down While Speaking: {looking_down_count} times
+{f'- INTEGRITY ALERT: Candidate switched browser tabs {tab_switch_count} times during the session.' if tab_switch_count >= 2 else ''}
+{f'- INTEGRITY ALERT: Large clipboard paste detected into the answer box.' if paste_detected else ''}
 {f'- CRITICAL VIOLATION: A cell phone was detected in the webcam frame.' if behavioral_metrics.get("phone_violation") else ''}
 
 INTEGRATION RULES:
 - Poor eye contact + weak verbal answers -> lower "confidence" and "composure" scores
 - High fidgeting alone does NOT lower scores unless paired with verbal hesitation.
 {'- RECLINE / POSTURE NOTICE: The candidate was observed lying down or heavily reclined for over 30% of the session. You must moderately reduce their "leadership_presence" and "composure" scores, and explicitly include constructive feedback in the evaluation noting that executive and MBA interviews require an alert, seated posture.' if reclined_pct > 30 else ''}
+{f'- INTEGRITY VIOLATION (TAB SWITCHING): Candidate switched away from the interview tab {tab_switch_count} times. Reduce "authenticity" and "composure" and note that leaving the window suggests looking up answers.' if tab_switch_count >= 2 else ''}
+{f'- INTEGRITY VIOLATION (PASTE DETECTED): Candidate pasted a large block of text into the answer input. Penalize "authenticity" and note that pre-written or external answers defeat mock interview evaluation.' if paste_detected else ''}
 {f'- CRITICAL VIOLATION: A cell phone was detected in the webcam frame. You MUST reduce marks in the behavioral analysis dimensions (e.g., composure, confidence, leadership_presence, authenticity). Include a short note telling them they were found using their phone and that this could result in disqualification in a real interview.' if behavioral_metrics.get("phone_violation") else ''}
 {f'- CRITICAL VIOLATION: An inappropriate gesture (middle finger) was detected in the webcam frame. You MUST heavily penalize leadership_presence, composure, and confidence, scoring them below 3. Mention this inappropriate behavior explicitly in the evaluation.' if behavioral_metrics.get("inappropriate_gesture") else ''}
 {f'- CRITICAL VIOLATION: Multiple people were detected in the webcam frame. This suggests the candidate may have had assistance during the interview. You MUST penalize composure, authenticity, and leadership_presence.' if multiple_people_detected else ''}
@@ -359,9 +429,11 @@ TASK: Evaluate this interview fairly and objectively. Do not artificially inflat
             # Check if critically incomplete and should retry
             if _is_evaluation_critically_incomplete(eval_data) and attempt < MAX_EVAL_RETRIES:
                 logger.warning(f"Evaluation critically incomplete (attempt {attempt+1}/{MAX_EVAL_RETRIES+1}), retrying...")
+                eval_data.pop("_raw_present_dim_count", None)
                 last_result = eval_data  # Save in case all retries fail
                 continue
-            
+
+            eval_data.pop("_raw_present_dim_count", None)
             return eval_data
             
         except Exception as e:

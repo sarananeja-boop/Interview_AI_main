@@ -87,7 +87,7 @@ function PrepareContent() {
           <div className="avatar-wrapper">
             <div className="avatar-ring" />
             <div className="avatar-circle">
-              <span className="material-symbols-outlined avatar-icon">{(info as any)?.icon || "school"}</span>
+              <span style={{ fontSize: "2.25rem", lineHeight: 1 }} aria-hidden="true">{info?.emoji || "🎓"}</span>
             </div>
           </div>
 

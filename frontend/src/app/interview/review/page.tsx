@@ -21,9 +21,28 @@ function ReviewContent() {
   const [evaluation, setEvaluation] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [verbosity, setVerbosity] = useState<"detailed" | "concise">("detailed");
+  const [expandAllDetails, setExpandAllDetails] = useState(false);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<"evaluation" | "transcript">("evaluation");
   const user = getUser();
+
+  useEffect(() => {
+    const readSettings = () => {
+      if (typeof window === "undefined") return;
+      const saved = localStorage.getItem("app_settings");
+      if (!saved) return;
+      try {
+        const parsed = JSON.parse(saved);
+        setVerbosity(parsed.verbosity === "concise" ? "concise" : "detailed");
+      } catch {
+        /* ignore */
+      }
+    };
+    readSettings();
+    window.addEventListener("settingsChanged", readSettings);
+    return () => window.removeEventListener("settingsChanged", readSettings);
+  }, []);
 
   useEffect(() => {
     async function init() {
@@ -136,6 +155,10 @@ function ReviewContent() {
             <span className="material-symbols-outlined filled" style={{ fontSize: 20 }}>article</span>
             Daily News
           </Link>
+          <Link className="nav-item" href="/dashboard/personas">
+            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>folder_shared</span>
+            Personas
+          </Link>
           <Link className="nav-item" href="/interview/setup">
             <span className="material-symbols-outlined" style={{ fontSize: 20 }}>psychology</span>
             New Interview
@@ -175,6 +198,14 @@ function ReviewContent() {
           </button>
           <div style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
             <ThemeToggle />
+            <button
+              className="btn-ghost"
+              onClick={() => setIsSettingsOpen(true)}
+              title="Control Center Settings"
+              style={{ padding: "0.5rem" }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: 20 }}>settings</span>
+            </button>
             <button className="btn-ghost" onClick={() => window.print()} style={{ background: "var(--surface-container-high)", color: "var(--primary)" }}>
               <span className="material-symbols-outlined" style={{ fontSize: 20 }}>download</span>
               Download PDF
@@ -265,7 +296,7 @@ function ReviewContent() {
                       <div className="dimension-bar">
                         <div className="dimension-bar-fill" style={{ width: `${d.score * 10}%`, background: getScoreColor(d.score) }} />
                       </div>
-                      <p className="dimension-reason">{d.reasoning}</p>
+                      <p className={`dimension-reason ${verbosity === "concise" && !expandAllDetails ? "concise-clamp" : ""}`}>{d.reasoning}</p>
                     </div>
                   ))}
                 </div>
@@ -295,6 +326,18 @@ function ReviewContent() {
                   <div className="warning-alert">
                     <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>warning</span>
                     <strong>A cell phone was detected in the frame. Phone use is strictly prohibited.</strong>
+                  </div>
+                )}
+                {Number(behavioralMetrics.tab_switch_count || 0) >= 2 && (
+                  <div className="warning-alert">
+                    <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>tab</span>
+                    <strong>Switched away from the interview tab {Number(behavioralMetrics.tab_switch_count)} times during the session.</strong>
+                  </div>
+                )}
+                {behavioralMetrics.paste_detected && (
+                  <div className="warning-alert">
+                    <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>content_paste</span>
+                    <strong>Large clipboard paste detected into the answer box during this session.</strong>
                   </div>
                 )}
                 <div className="metrics-grid behavioral-metrics-grid">
@@ -389,12 +432,23 @@ function ReviewContent() {
             {/* Improvement Plan */}
             {improvementPlan.length > 0 && (
               <section className="improvement-section layered-card" style={{ padding: "2rem", borderRadius: "1.5rem", marginTop: "2rem" }}>
-                <div className="flex items-center gap-3 mb-6">
-                  <span className="material-symbols-outlined bg-surface-variant p-2 rounded-xl text-primary">trending_up</span>
-                  <h2 className="section-title">Improvement Roadmap</h2>
+                <div className="improvement-header">
+                  <div className="improvement-header-left">
+                    <span className="material-symbols-outlined improvement-icon">trending_up</span>
+                    <h2 className="section-title">Improvement Roadmap</h2>
+                  </div>
+                  {verbosity === "concise" && (
+                    <button
+                      className="btn-ghost"
+                      onClick={() => setExpandAllDetails((v) => !v)}
+                      style={{ fontSize: "0.8rem" }}
+                    >
+                      {expandAllDetails ? "Switch to Concise" : "Show Full Details"}
+                    </button>
+                  )}
                 </div>
                 <ol className="improvement-list">
-                  {improvementPlan.map((item, i) => (
+                  {(verbosity === "concise" && !expandAllDetails ? improvementPlan.slice(0, 3) : improvementPlan).map((item, i) => (
                     <li key={i}>{item}</li>
                   ))}
                 </ol>
@@ -404,19 +458,28 @@ function ReviewContent() {
         ) : (
           /* Transcript Tab */
           <div className="transcript-layout">
-            <div className="glass-card p-8 rounded-3xl">
-              <h2 className="section-title mb-8">Raw Transcript Log</h2>
+            <div className="glass-card transcript-card">
+              <h2 className="section-title transcript-heading">Raw Transcript Log</h2>
               <div className="transcript-list">
                 {((evaluation.conversation_log as any[]) || []).map((turn: any, i: number) => (
-                  <div key={i} className={`interactive-row rounded-2xl p-4 flex gap-4 ${turn.role === "interviewer" ? "border-l-4 border-l-primary" : "border-l-4 border-l-secondary"}`}>
-                    <div className="w-10 h-10 rounded-full flex items-center justify-center font-bold flex-shrink-0" style={{ background: turn.role === "interviewer" ? "var(--primary-container)" : "var(--secondary-container)", color: turn.role === "interviewer" ? "var(--on-primary-container)" : "var(--on-secondary-container)" }}>
+                  <div
+                    key={i}
+                    className={`transcript-row ${turn.role === "interviewer" ? "transcript-row-interviewer" : "transcript-row-candidate"}`}
+                  >
+                    <div
+                      className="transcript-avatar"
+                      style={{
+                        background: turn.role === "interviewer" ? "var(--primary-container)" : "var(--secondary-container)",
+                        color: turn.role === "interviewer" ? "var(--on-primary-container)" : "var(--on-secondary-container)",
+                      }}
+                    >
                       {turn.role === "interviewer" ? "I" : "U"}
                     </div>
-                    <div className="flex-1">
-                      <h4 className="font-label-md font-semibold text-on-background mb-1">
+                    <div className="transcript-body">
+                      <h4 className="transcript-speaker">
                         {turn.role === "interviewer" ? "Interviewer" : "You"}
                       </h4>
-                      <p className="text-on-surface-variant text-[15px] leading-relaxed whitespace-pre-wrap">
+                      <p className="transcript-text">
                         {turn.content}
                       </p>
                     </div>
@@ -1199,6 +1262,92 @@ function ReviewContent() {
             page-break-inside: avoid;
             margin-bottom: 2rem !important;
           }
+        }
+
+        .concise-clamp {
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+        }
+
+        .improvement-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          margin-bottom: 1.5rem;
+        }
+
+        .improvement-header-left {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+
+        .improvement-icon {
+          background: var(--surface-variant);
+          padding: 8px;
+          border-radius: 12px;
+          color: var(--primary);
+        }
+
+        .transcript-card {
+          padding: 2rem;
+          border-radius: 1.5rem;
+        }
+
+        .transcript-heading {
+          margin-bottom: 1.75rem;
+        }
+
+        .transcript-list {
+          display: flex;
+          flex-direction: column;
+          gap: 1rem;
+        }
+
+        .transcript-row {
+          display: flex;
+          gap: 1rem;
+          padding: 1rem 1.25rem;
+          border-radius: 1rem;
+          background: var(--surface-container-low);
+          border-left: 4px solid var(--primary);
+        }
+
+        .transcript-row-candidate {
+          border-left-color: var(--secondary);
+        }
+
+        .transcript-avatar {
+          width: 40px;
+          height: 40px;
+          border-radius: 9999px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-weight: 700;
+          flex-shrink: 0;
+        }
+
+        .transcript-body {
+          flex: 1;
+          min-width: 0;
+        }
+
+        .transcript-speaker {
+          font-size: 0.9rem;
+          font-weight: 600;
+          color: var(--on-background);
+          margin-bottom: 0.25rem;
+        }
+
+        .transcript-text {
+          color: var(--on-surface-variant);
+          font-size: 0.95rem;
+          line-height: 1.6;
+          white-space: pre-wrap;
         }
       `}</style>
       <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
