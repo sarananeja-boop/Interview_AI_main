@@ -671,10 +671,8 @@ export default function NewsPage() {
         .featured-lead-card {
           grid-column: 1 / -1;
           padding: 1.75rem 2rem;
-          background:
-            radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--primary) 11%, transparent), transparent 55%),
-            var(--surface);
-          border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--outline-variant));
+          background: var(--surface);
+          border: var(--border-medium);
         }
 
         .featured-lead-card .news-title {
@@ -844,7 +842,7 @@ export default function NewsPage() {
 
         .action-btn:hover {
           background: var(--primary);
-          color: white;
+          color: var(--on-primary);
           border-color: var(--primary);
         }
         

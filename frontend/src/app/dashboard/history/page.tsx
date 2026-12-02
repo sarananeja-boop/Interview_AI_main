@@ -137,16 +137,7 @@ export default function HistoryPage() {
             <h1 className="page-title">Interview History</h1>
             <p className="page-subtitle">Review your past sessions, scores, and feedback.</p>
           </div>
-          <div className="header-actions" style={{ display: 'flex', gap: '0.85rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ padding: "0.55rem 1rem", fontSize: "0.84rem" }}
-              onClick={() => router.push("/dashboard/practice")}
-            >
-              <span className="material-symbols-outlined" style={{ fontSize: 17 }}>casino</span>
-              Practice Arena
-            </button>
+          <div className="header-actions" style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
             {interviews.length > 0 && (
               <button 
                 className="action-btn delete-all-btn" 
@@ -667,11 +658,12 @@ export default function HistoryPage() {
 
         .resume-btn {
           background: var(--primary);
-          color: white;
+          color: var(--on-primary);
         }
 
         .resume-btn:hover {
           background: var(--primary-container);
+          color: var(--on-primary-container);
         }
 
         .delete-btn {

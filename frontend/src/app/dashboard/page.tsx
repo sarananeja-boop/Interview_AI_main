@@ -544,12 +544,10 @@ export default function DashboardPage() {
           grid-template-columns: minmax(0, 1.5fr) minmax(240px, 0.85fr);
           gap: 1.5rem;
           padding: 1.85rem 2rem;
-          border-radius: 20px;
-          background:
-            radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--primary) 14%, transparent), transparent 55%),
-            var(--surface);
-          border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--outline-variant));
-          box-shadow: var(--shadow-md);
+          border-radius: 18px;
+          background: var(--surface);
+          border: var(--border-subtle);
+          box-shadow: var(--shadow-sm);
           align-items: center;
         }
 

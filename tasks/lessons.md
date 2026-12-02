@@ -25,3 +25,11 @@
 - **Rule**:
   1. Background parent refreshes triggered by child completion callbacks must run silently (`silent: true`) without toggling a loading gate that unmounts the active child workspace, and completed attempts must also be reviewable from a persistent history list.
   2. Expose the full resume (education, all roles/internships, certifications, leadership/extracurriculars, achievements, projects) in prompts and deterministically rotate drill focus angles against recent `DrillAttempt` + `AskedQuestionHistory` prompts so no single company/internship can dominate repeated runs.
+
+## Token Pairing Discipline & Respecting Incumbent Brand Typography
+- **Symptom**:
+  1. Switching Articuly's clean sans-serif to Fraunces serif clashed with the user's preferred modern aesthetic; adding `radial-gradient` card glows felt like cliché AI templates.
+  2. Hardcoding `color: white` on `background: var(--primary)` or `color: var(--primary)` on `background: var(--primary-fixed)` caused invisible mint-on-mint / white-on-mint buttons and badges in Dark Mode (`--primary` flips to light mint `#a8d9c8`).
+- **Rule**:
+  1. Keep Articuly's clean sans-serif typography (`Helvetica Neue` / system sans + `JetBrains Mono`) unless the user explicitly asks for a serif; avoid decorative `radial-gradient` card glows.
+  2. ALWAYS pair semantic foreground tokens with their matching background token (`var(--primary)` → `var(--on-primary)`, `var(--primary-fixed)` → `var(--on-primary-fixed)`, `var(--primary-container)` → `var(--on-primary-container)`, `var(--error)` → `var(--on-error)`). Never hardcode `color: white` on theme-adaptive backgrounds.

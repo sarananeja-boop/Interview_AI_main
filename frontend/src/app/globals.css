@@ -77,10 +77,10 @@
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
   --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.1);
 
-  /* Typography — Handcrafted Editorial Serif + Warm Student-Friendly Sans */
-  --font-sans: var(--font-jakarta), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: var(--font-jetbrains), 'JetBrains Mono', 'Fira Code', monospace;
-  --font-display: var(--font-fraunces), Georgia, serif;
+  /* Typography */
+  --font-sans: 'Helvetica Neue', Helvetica, Arial, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  --font-display: 'Helvetica Neue', Helvetica, Arial, var(--font-sans);
 
   /* Spacing */
   --space-xs: 0.25rem;
@@ -181,9 +181,9 @@
   --border-subtle: 1px solid rgba(255, 255, 255, 0.15);
   --border-medium: 1px solid rgba(255, 255, 255, 0.25);
 
-  --shadow-sm: 0 4px 16px rgba(255, 255, 255, 0.06), 0 2px 4px rgba(0, 0, 0, 0.5);
-  --shadow-md: 0 8px 32px rgba(255, 255, 255, 0.1), 0 4px 12px rgba(0, 0, 0, 0.6);
-  --shadow-lg: 0 12px 48px rgba(255, 255, 255, 0.15), 0 8px 24px rgba(0, 0, 0, 0.7);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.55);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.65);
 
   /* Dark-mode Semantic Accent Aliases */
   --accent-success: #4ade80;

@@ -149,7 +149,7 @@ function SetupContent() {
                   title={skillTier.unlock_next || ""}
                   style={{
                     fontSize: "0.78rem",
-                    color: "var(--primary)",
+                    color: "var(--on-primary-fixed)",
                     background: "var(--primary-fixed)",
                     padding: "4px 10px",
                     borderRadius: 20,
@@ -388,11 +388,9 @@ function SetupContent() {
           z-index: 30;
           margin-top: 2rem;
           padding: 1rem 1.4rem;
-          border-radius: 18px;
-          background: color-mix(in srgb, var(--background) 88%, var(--primary) 12%);
-          backdrop-filter: blur(14px);
-          -webkit-backdrop-filter: blur(14px);
-          border: 1px solid color-mix(in srgb, var(--primary) 32%, var(--outline-variant));
+          border-radius: 16px;
+          background: var(--surface-container-lowest);
+          border: var(--border-medium);
           box-shadow: var(--shadow-lg);
           display: flex;
           align-items: center;
@@ -430,7 +428,7 @@ function SetupContent() {
 
         .profile-icon {
           font-size: 24px;
-          color: var(--primary);
+          color: var(--on-primary-fixed);
           background: var(--primary-fixed);
           padding: 8px;
           border-radius: var(--radius-lg);
@@ -806,7 +804,7 @@ function SetupContent() {
 
         .section-icon {
           font-size: 28px;
-          color: var(--primary);
+          color: var(--on-primary-fixed);
           background: var(--primary-fixed);
           padding: 10px;
           border-radius: 12px;
@@ -905,7 +903,7 @@ function SetupContent() {
 
         .interest-chip:hover:not(:disabled) {
           border-color: var(--primary);
-          color: var(--on-surface);
+          color: var(--on-primary-fixed);
           background: var(--primary-fixed);
         }
 
@@ -917,7 +915,7 @@ function SetupContent() {
         .interest-selected {
           border-color: var(--primary) !important;
           background: var(--primary-fixed) !important;
-          color: var(--primary) !important;
+          color: var(--on-primary-fixed) !important;
           font-weight: 600;
         }
 
@@ -927,7 +925,7 @@ function SetupContent() {
 
         .chip-check {
           font-size: 16px;
-          color: var(--primary);
+          color: var(--on-primary-fixed);
         }
 
         .custom-interest-row {
@@ -948,7 +946,7 @@ function SetupContent() {
           border: 1px solid var(--primary);
           border-radius: 10px;
           background: var(--primary-fixed);
-          color: var(--primary);
+          color: var(--on-primary-fixed);
           font-family: var(--font-sans);
           font-size: 0.85rem;
           font-weight: 600;
@@ -980,7 +978,7 @@ function SetupContent() {
           gap: 4px;
           padding: 4px 12px;
           background: var(--primary-fixed);
-          color: var(--primary);
+          color: var(--on-primary-fixed);
           border-radius: 20px;
           font-size: 0.8rem;
           font-weight: 500;
@@ -992,7 +990,7 @@ function SetupContent() {
           align-items: center;
           background: none;
           border: none;
-          color: var(--primary);
+          color: var(--on-primary-fixed);
           cursor: pointer;
           padding: 0;
           margin-left: 2px;

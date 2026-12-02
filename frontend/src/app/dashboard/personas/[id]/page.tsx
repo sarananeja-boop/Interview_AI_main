@@ -238,7 +238,7 @@ export default function PersonaDetailPage({ params }: { params: Promise<{ id: st
         .persona-avatar {
           width: 80px; height: 80px; border-radius: 20px; flex-shrink: 0;
           background: var(--gradient-hero); display: flex; align-items: center;
-          justify-content: center; font-size: 2rem; font-weight: 700; color: white;
+          justify-content: center; font-size: 2rem; font-weight: 700; color: var(--on-primary);
         }
         .hero-info { flex: 1; }
         .persona-name-display { font-family: var(--font-display); font-size: 1.5rem; font-weight: 700; color: var(--on-surface); margin-bottom: 0.25rem; }
@@ -259,7 +259,7 @@ export default function PersonaDetailPage({ params }: { params: Promise<{ id: st
         .btn-success { background: rgba(34, 197, 94, 0.12); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.3); }
         .btn-success:hover { background: rgba(34, 197, 94, 0.2); }
         .btn-danger { background: var(--error-container); color: var(--error); }
-        .btn-danger:hover { background: var(--error); color: white; }
+        .btn-danger:hover { background: var(--error); color: var(--on-error); }
 
         /* ── Section tabs ── */
         .section-tabs { display: flex; gap: 0.25rem; background: var(--surface-variant); border-radius: 12px; padding: 0.25rem; margin-bottom: 2rem; width: fit-content; }
@@ -322,7 +322,7 @@ export default function PersonaDetailPage({ params }: { params: Promise<{ id: st
           font-family: var(--font-sans); font-size: 0.8rem; font-weight: 500;
           cursor: pointer; transition: all 0.2s;
         }
-        .interest-chip:hover:not(:disabled) { border-color: var(--primary); color: var(--on-surface); background: var(--primary-fixed); }
+        .interest-chip:hover:not(:disabled) { border-color: var(--primary); color: var(--on-primary-fixed); background: var(--primary-fixed); }
         .interest-chip:disabled { opacity: 0.4; cursor: not-allowed; }
         .interest-selected { border-color: var(--primary) !important; background: var(--primary-fixed) !important; color: var(--on-primary-fixed) !important; font-weight: 600; }
         .custom-row { display: flex; gap: 0.5rem; }
@@ -341,7 +341,7 @@ export default function PersonaDetailPage({ params }: { params: Promise<{ id: st
           border: 1px solid var(--border-subtle); border-radius: 12px;
           transition: all 0.2s;
         }
-        .history-card:hover { border-color: var(--primary); background: var(--primary-fixed); transform: translateX(4px); }
+        .history-card:hover { border-color: var(--primary); background: var(--surface-container-high); transform: translateX(4px); }
         .score-circle {
           width: 52px; height: 52px; border-radius: 50%; flex-shrink: 0;
           display: flex; flex-direction: column; align-items: center; justify-content: center;

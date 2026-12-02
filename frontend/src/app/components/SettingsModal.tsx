@@ -300,21 +300,21 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           }
 
           .toggle-btn.active {
-            background: white;
-            color: var(--primary);
-            box-shadow: 0 2px 8px rgba(21, 69, 57, 0.08);
+            background: var(--surface-container-lowest);
+            color: var(--on-surface);
+            box-shadow: var(--shadow-sm);
           }
 
           .settings-footer {
             padding: 1.25rem 2rem;
-            border-top: 1px solid rgba(21, 69, 57, 0.08);
+            border-top: var(--border-subtle);
             display: flex;
             justify-content: flex-end;
           }
 
           .save-btn {
             background: var(--primary);
-            color: white;
+            color: var(--on-primary);
             border: none;
             padding: 0.75rem 1.5rem;
             border-radius: 12px;
@@ -322,11 +322,12 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             font-size: 0.9rem;
             cursor: pointer;
             transition: all 0.2s;
-            box-shadow: 0 4px 12px rgba(21, 69, 57, 0.15);
+            box-shadow: var(--shadow-sm);
           }
 
           .save-btn:hover {
             background: var(--primary-container);
+            color: var(--on-primary-container);
             transform: translateY(-1px);
           }
         `}</style>

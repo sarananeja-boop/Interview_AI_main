@@ -521,9 +521,7 @@
   flex-direction: column;
   width: 100%;
   height: 100%;
-  background:
-    radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--primary) 16%, transparent), transparent 58%),
-    var(--background);
+  background: var(--background);
 }
 
 .studio-topbar {
