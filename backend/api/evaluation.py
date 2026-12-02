@@ -4,7 +4,7 @@ Handles post-interview scoring and feedback generation.
 """
 
 import asyncio
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from db.database import get_db
 from db.tables import User, Interview, Profile, Evaluation
 from api.auth import get_current_user
+from core.rate_limit import limiter
 from core.scoring_engine import evaluate_interview
 
 router = APIRouter()
@@ -19,7 +20,9 @@ _EVAL_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 @router.get("/{interview_id}")
+@limiter.limit("10/minute")
 async def get_evaluation(
+    request: Request,
     interview_id: str,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

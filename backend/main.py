@@ -30,9 +30,16 @@ async def lifespan(app: FastAPI):
     
     # Start background news polling (now optimized to save API limits)
     news_task = asyncio.create_task(start_news_refresh_loop())
-    yield
-    # --- Shutdown ---
-    print("Shutting down...")
+    try:
+        yield
+    finally:
+        # --- Shutdown ---
+        news_task.cancel()
+        try:
+            await news_task
+        except asyncio.CancelledError:
+            pass
+        print("Shutting down...")
 
 
 app = FastAPI(
@@ -52,8 +59,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
     expose_headers=["Content-Type", "Content-Length"],
 )
 
@@ -71,6 +78,9 @@ async def add_security_headers(request: Request, call_next):
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     # Content Security Policy (CSP)
     response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none';"
+    # Clickjacking & Referrer Protection
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     # Prevent MIME-sniffing
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response

@@ -38,17 +38,29 @@ class VectorStore:
         
         logger.info("ChromaDB VectorStore initialized.")
 
+    def delete_resume(self, profile_id: str) -> None:
+        """Delete all indexed resume chunks for a given profile_id."""
+        if not profile_id:
+            return
+        try:
+            self.resume_col.delete(where={"profile_id": str(profile_id)})
+            logger.info(f"Deleted ChromaDB resume chunks for profile {profile_id}")
+        except Exception as e:
+            logger.warning(f"Failed to delete ChromaDB resume chunks for profile {profile_id}: {e}")
+
     def index_resume(self, profile_id: str, text_chunks: List[str]):
         """
         Index chunks of a candidate's resume for later semantic search by the interviewer.
+        Replaces any existing chunks for this profile_id.
         """
+        self.delete_resume(profile_id)
         if not text_chunks:
             return
-            
+
         ids = [f"{profile_id}_chunk_{i}" for i in range(len(text_chunks))]
-        metadatas = [{"profile_id": profile_id} for _ in text_chunks]
-        
-        self.resume_col.add(
+        metadatas = [{"profile_id": str(profile_id)} for _ in text_chunks]
+
+        self.resume_col.upsert(
             documents=text_chunks,
             ids=ids,
             metadatas=metadatas

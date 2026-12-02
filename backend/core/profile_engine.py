@@ -7,6 +7,7 @@ Handles:
 - Vulnerability analysis (strengths, weaknesses, pressure points)
 """
 
+import io
 import logging
 import re
 from datetime import datetime
@@ -522,79 +523,65 @@ def build_candidate_status(profile: dict) -> dict:
     }
 
 
-async def extract_text_from_file(file_path: str) -> str:
-    """Extract text from PDF or DOCX files. Uses OCR fallback for image-only PDFs."""
-    path = Path(file_path)
-    ext = path.suffix.lower()
-    text = ""
+async def extract_text_from_bytes(content: bytes, ext: str) -> str:
+    """Extract text strictly in memory from PDF, DOCX, or TXT bytes.
 
+    Never writes uploaded candidate resumes to disk and never transmits
+    documents to external third-party OCR services.
+    """
+    ext = ext.lower().strip()
     if ext == ".pdf":
-        text = _extract_pdf(file_path)
-        if not text.strip():
-            logger.info(f"No text extracted from {file_path}, attempting OCR fallback...")
-            text = await _extract_pdf_ocr_fallback(file_path)
+        if not content.startswith(b"%PDF-"):
+            raise ValueError("Invalid PDF file header.")
+        return _extract_pdf_bytes(content)
     elif ext == ".docx":
-        text = _extract_docx(file_path)
+        if not content.startswith(b"PK\x03\x04"):
+            raise ValueError("Invalid DOCX file header.")
+        return _extract_docx_bytes(content)
     elif ext == ".doc":
         raise ValueError("Legacy .doc format is not supported. Please convert to .docx or .pdf.")
     elif ext == ".txt":
-        text = path.read_text(encoding="utf-8")
+        return content.decode("utf-8", errors="replace").strip()
     else:
         raise ValueError(f"Unsupported file format: {ext}")
-        
-    return text
-
-async def _extract_pdf_ocr_fallback(file_path: str) -> str:
-    """Fallback OCR using free ocr.space API for image-only PDFs."""
-    import httpx
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            with open(file_path, 'rb') as f:
-                files = {'file': (Path(file_path).name, f, 'application/pdf')}
-                data = {'apikey': 'helloworld', 'language': 'eng', 'isOverlayRequired': 'false'}
-                response = await client.post('https://api.ocr.space/parse/image', data=data, files=files)
-                
-                if response.status_code == 200:
-                    result = response.json()
-                    parsed_results = result.get("ParsedResults", [])
-                    if parsed_results:
-                        texts = [res.get("ParsedText", "") for res in parsed_results]
-                        return "\n".join(texts).strip()
-    except Exception as e:
-        logger.warning(f"OCR fallback failed: {e}")
-    return ""
 
 
-def _extract_pdf(file_path: str) -> str:
-    """Extract text from PDF using PyMuPDF."""
+async def extract_text_from_file(file_path: str) -> str:
+    """Thin wrapper over extract_text_from_bytes for local file paths."""
+    path = Path(file_path)
+    return await extract_text_from_bytes(path.read_bytes(), path.suffix)
+
+
+def _extract_pdf_bytes(content: bytes) -> str:
+    """Extract selectable text from PDF bytes using PyMuPDF (in memory)."""
     import fitz  # PyMuPDF
 
     text_parts = []
-    with fitz.open(file_path) as doc:
+    with fitz.open(stream=content, filetype="pdf") as doc:
         for page in doc:
             text_parts.append(page.get_text())
 
     return "\n".join(text_parts).strip()
 
 
-def _extract_docx(file_path: str) -> str:
-    """Extract text from DOCX including tables. Falls back to raw read if python-docx not available."""
+def _extract_docx_bytes(content: bytes) -> str:
+    """Extract text from DOCX bytes including tables (in memory)."""
     try:
         import docx
-        doc = docx.Document(file_path)
-        text_parts = []
-        for p in doc.paragraphs:
-            if p.text.strip():
-                text_parts.append(p.text.strip())
-        for table in doc.tables:
-            for row in table.rows:
-                for cell in row.cells:
-                    if cell.text.strip():
-                        text_parts.append(cell.text.strip())
-        return "\n".join(text_parts).strip()
-    except ImportError:
-        logger.warning("python-docx not installed. Attempting raw text extraction.")
-        return Path(file_path).read_text(encoding="utf-8", errors="ignore")
+    except ImportError as exc:
+        raise RuntimeError("python-docx is required to parse .docx resumes.") from exc
+
+    doc = docx.Document(io.BytesIO(content))
+    text_parts = []
+    for p in doc.paragraphs:
+        if p.text.strip():
+            text_parts.append(p.text.strip())
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                if cell.text.strip():
+                    text_parts.append(cell.text.strip())
+    return "\n".join(text_parts).strip()
 
 
 async def parse_profile(raw_text: str) -> dict:

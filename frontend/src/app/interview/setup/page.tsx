@@ -169,11 +169,7 @@ function SetupContent() {
 
         {/* Footer */}
         <div className="sidebar-footer">
-          <button className="nav-item logout-btn" onClick={() => {
-            localStorage.removeItem("user");
-            localStorage.removeItem("token");
-            router.push("/login");
-          }}>
+          <button className="nav-item logout-btn" onClick={() => logout()}>
             <span className="material-symbols-outlined" style={{ fontSize: 20 }}>logout</span>
             Logout
           </button>

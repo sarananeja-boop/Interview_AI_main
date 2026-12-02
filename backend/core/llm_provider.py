@@ -82,7 +82,6 @@ class LLMProvider:
             return
         self.current_key_idx = (self.current_key_idx + 1) % len(self.api_keys)
         self.api_key = self.api_keys[self.current_key_idx]
-        self.headers["Authorization"] = f"Bearer {self.api_key}"
 
     def _rotate_groq_key(self):
         if not self.groq_api_keys:
@@ -270,11 +269,17 @@ class LLMProvider:
 
         openrouter_attempts = max(len(self.api_keys), 2)
         for attempt in range(openrouter_attempts):
+            request_headers = {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "http://localhost:3000",
+                "X-Title": "IIM Interview Simulator",
+            }
             try:
                 async with httpx.AsyncClient(timeout=35) as client:
                     response = await client.post(
                         f"{self.base_url}/chat/completions",
-                        headers=self.headers,
+                        headers=request_headers,
                         json=or_payload,
                     )
 

@@ -6,17 +6,17 @@ from pydantic import BaseModel, Field
 
 
 class InterviewStartRequest(BaseModel):
-    profile_id: str
-    interview_type: str = "iim_general"
-    target_iim: str | None = None
-    persona: str = "skeptic"  # skeptic | academic | friendly_trap | mixed
-    hometown: str | None = None
-    state: str | None = None
-    interests: list[str] = []
+    profile_id: str = Field(..., min_length=1, max_length=64)
+    interview_type: str = Field(default="iim_general", max_length=100)
+    target_iim: str | None = Field(default=None, max_length=100)
+    persona: str = Field(default="skeptic", max_length=100)  # skeptic | academic | friendly_trap | mixed
+    hometown: str | None = Field(default=None, max_length=100)
+    state: str | None = Field(default=None, max_length=100)
+    interests: list[str] = Field(default_factory=list, max_length=10)
 
 
 class InterviewRespondRequest(BaseModel):
-    answer: str = Field(description="Candidate's answer text")
+    answer: str = Field(..., min_length=1, max_length=8000, description="Candidate's answer text")
 
 
 class ConversationTurn(BaseModel):
@@ -65,8 +65,8 @@ class VisionMetrics(BaseModel):
     multiple_people_detected: bool = False
 
 class TelemetryRequest(BaseModel):
-    interim_text: str
-    stutter_count: int = 0
+    interim_text: str = Field(default="", max_length=8000)
+    stutter_count: int = Field(default=0, ge=0, le=500)
     mumbling: bool = False
     vision_metrics: VisionMetrics | None = None
 

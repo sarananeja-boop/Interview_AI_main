@@ -6,14 +6,16 @@ Handles interview lifecycle: start, respond, get state, end.
 import asyncio
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.database import get_db
 from db.tables import User, Profile, Interview, Evaluation
 from api.auth import get_current_user
+from api.stt_proxy import evict_interview_keywords
 from core.interview_engine import interview_engine
+from core.rate_limit import limiter
 from models.interview import (
     InterviewStartRequest, 
     InterviewRespondRequest,
@@ -25,7 +27,9 @@ router = APIRouter()
 
 
 @router.post("/start")
+@limiter.limit("10/minute")
 async def start_interview(
+    request: Request,
     data: InterviewStartRequest,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -110,7 +114,9 @@ async def start_interview(
 
 
 @router.post("/{interview_id}/respond")
+@limiter.limit("30/minute")
 async def respond_to_interviewer(
+    request: Request,
     interview_id: str,
     data: InterviewRespondRequest,
     user: User = Depends(get_current_user),
@@ -283,6 +289,7 @@ async def end_interview(
         "weak_answers": final_state.get("weak_answers", []),
     }
     interview.behavioral_metrics = final_state.get("vision_summary", {})
+    evict_interview_keywords(interview_id)
 
     return {
         "status": "completed",

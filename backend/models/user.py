@@ -6,23 +6,26 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 class UserRegister(BaseModel):
     email: EmailStr
-    password: str = Field(..., min_length=8)
-    name: str = Field(..., min_length=2)
+    password: str = Field(..., min_length=8, max_length=72)
+    name: str = Field(..., min_length=2, max_length=120)
 
     @field_validator("password")
     def validate_password_strength(cls, v: str) -> str:
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes")
         if not any(char.isalpha() for char in v):
             raise ValueError("Password must contain at least one letter")
         if not any(char.isdigit() for char in v):
             raise ValueError("Password must contain at least one number")
-        if not any(char in "@$!%*?&" for char in v):
-            raise ValueError("Password must contain at least one special character (@$!%*?&)")
+        special_chars = set("!@#$%^&*()_+-=[]{};':\"\\|,.<>/?~`")
+        if not any(char in special_chars for char in v):
+            raise ValueError("Password must contain at least one special character")
         return v
 
 
 class UserLogin(BaseModel):
-    email: str
-    password: str
+    email: str = Field(..., max_length=255)
+    password: str = Field(..., max_length=128)
 
 
 class UserResponse(BaseModel):
@@ -33,6 +36,6 @@ class UserResponse(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
+    access_token: str | None = None
+    token_type: str = "cookie"
     user: UserResponse

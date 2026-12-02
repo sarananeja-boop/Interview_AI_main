@@ -81,22 +81,48 @@ class EncryptedJSON(TypeDecorator):
 
 def mask_pii_enhanced(text: str) -> str:
     """
-    Advanced PII masking function for resumes before sending to LLM.
-    Masks emails, phone numbers, Aadhaar numbers, PAN cards.
+    Advanced PII masking function for resumes before sending to LLM or vector store.
+    Masks emails, phone numbers, Aadhaar numbers, and PAN cards.
     """
     if not text:
         return text
 
     # Mask Emails
-    text = re.sub(r'[\w\.-]+@[\w\.-]+\.\w+', '[EMAIL_REDACTED]', text)
-    
-    # Mask Indian Phone Numbers (e.g. +91 9876543210, 98765-43210)
-    text = re.sub(r'(?:(?:\+|0{0,2})91(\s*[\-]\s*)?|[0]?)?[6789]\d{9}', '[PHONE_REDACTED]', text)
-    
-    # Mask Aadhaar (12 digits, space separated optionally)
-    text = re.sub(r'\b\d{4}\s?\d{4}\s?\d{4}\b', '[AADHAAR_REDACTED]', text)
-    
-    # Mask PAN Card (5 chars, 4 digits, 1 char)
-    text = re.sub(r'\b[A-Z]{5}[0-9]{4}[A-Z]{1}\b', '[PAN_REDACTED]', text)
+    text = re.sub(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b', '[EMAIL_REDACTED]', text)
+
+    # Mask Aadhaar (12 digits, optional space/hyphen separators) before phone matching
+    text = re.sub(r'(?<!\d)\d{4}[\s\-]?\d{4}[\s\-]?\d{4}(?!\d)', '[AADHAAR_REDACTED]', text)
+
+    # Mask Indian & formatted phone numbers (+91 98765 43210, +91-98765-43210, 09876543210, 98765-43210)
+    text = re.sub(
+        r'(?<!\d)(?:(?:\+|0{0,2})91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}(?!\d)',
+        '[PHONE_REDACTED]',
+        text,
+    )
+
+    # Mask PAN Card (5 uppercase letters, 4 digits, 1 uppercase letter)
+    text = re.sub(r'\b[A-Z]{5}[0-9]{4}[A-Z]\b', '[PAN_REDACTED]', text)
 
     return text
+
+
+_SENSITIVE_PROFILE_KEYS = frozenset({
+    "email", "email_address", "phone", "phone_number",
+    "mobile", "mobile_number", "contact", "contact_number", "address",
+})
+
+
+def scrub_parsed_profile_pii(data: Any) -> Any:
+    """Recursively remove direct contact fields and redact PII strings from parsed profiles."""
+    if isinstance(data, dict):
+        cleaned = {}
+        for k, v in data.items():
+            if str(k).lower().strip() in _SENSITIVE_PROFILE_KEYS:
+                continue
+            cleaned[k] = scrub_parsed_profile_pii(v)
+        return cleaned
+    if isinstance(data, list):
+        return [scrub_parsed_profile_pii(item) for item in data]
+    if isinstance(data, str):
+        return mask_pii_enhanced(data)
+    return data

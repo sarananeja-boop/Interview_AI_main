@@ -28,13 +28,15 @@ import feedparser
 import httpx
 from duckduckgo_search import DDGS
 
+from config import PROJECT_ROOT
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Paths & constants
 # ---------------------------------------------------------------------------
 
-TMP_DIR = Path("data") / ".tmp"
+TMP_DIR = PROJECT_ROOT / "data" / ".tmp"
 CACHE_FILE = TMP_DIR / "current_affairs_cache.json"
 HOMETOWN_CACHE_FILE = TMP_DIR / "hometown_cache.json"
 CALIBRATION_HOURS = 6
@@ -218,9 +220,8 @@ async def fetch_and_cache_news() -> dict:
                 resp.raise_for_status()
                 feed_text = resp.text
 
-            # feedparser can parse strings
-            loop = asyncio.get_running_loop()
-            feed = await loop.run_in_executor(None, feedparser.parse, feed_text)
+            # feedparser can parse strings (offload via asyncio.to_thread)
+            feed = await asyncio.to_thread(feedparser.parse, feed_text)
 
             if feed.bozo and not feed.entries:
                 logger.warning("Feed %s returned bozo with no entries", source_name)
@@ -545,24 +546,18 @@ async def get_hometown_context(city: str, state: str) -> dict:
     # --- 1. Wikipedia API for city overview ---
     wiki_data = await _fetch_wikipedia_summary(city)
 
-    # --- 2-4. DuckDuckGo searches (sync, run in executor) ---
-    loop = asyncio.get_running_loop()
+    # --- 2-4. DuckDuckGo searches (sync, run in worker threads) ---
+    current_year = datetime.now(timezone.utc).year
 
     political_results, industry_results, state_leader_results = await asyncio.gather(
-        loop.run_in_executor(
-            None, _search_ddg, f"{city} current MLA MP 2025", 5
-        ),
-        loop.run_in_executor(
-            None, _search_ddg, f"{city} major industries economy", 5
-        ),
-        loop.run_in_executor(
-            None, _search_ddg, f"{state} chief minister governor 2025", 5
-        ),
+        asyncio.to_thread(_search_ddg, f"{city} current MLA MP {current_year}", 5),
+        asyncio.to_thread(_search_ddg, f"{city} major industries economy", 5),
+        asyncio.to_thread(_search_ddg, f"{state} chief minister governor {current_year}", 5),
     )
 
     # Also grab recent local news
-    local_news_results = await loop.run_in_executor(
-        None, _search_ddg, f"{city} {state} latest news 2025", 5
+    local_news_results = await asyncio.to_thread(
+        _search_ddg, f"{city} {state} latest news {current_year}", 5
     )
 
     # --- Build the context dict ---
@@ -686,13 +681,13 @@ async def get_iim_ca_questions(interests: list[str]) -> list[str]:
     if not interests:
         return []
 
-    loop = asyncio.get_running_loop()
+    current_year = datetime.now(timezone.utc).year
     all_questions = []
 
     for interest in interests:
-        query = f"IIM interview questions on {interest} current affairs 2024 2025"
+        query = f"IIM interview questions on {interest} current affairs {current_year - 1} {current_year}"
         try:
-            results = await loop.run_in_executor(None, _search_ddg, query, 5)
+            results = await asyncio.to_thread(_search_ddg, query, 5)
             # Try to extract questions ending in '?'
             for r in results:
                 body = r.get("body", "")

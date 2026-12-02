@@ -7,12 +7,13 @@ Supported input formats:
   - Text paste: Raw text via /paste endpoint
 """
 
+import asyncio
 import os
 import uuid
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -20,11 +21,11 @@ from sqlalchemy.orm.attributes import flag_modified
 from config import settings
 from db.database import get_db
 from db.tables import User, Profile
-from api.auth import get_current_user
-from core.profile_engine import extract_text_from_file, parse_profile, analyze_profile, classify_candidate_type
+from api.auth import get_current_user, revoke_token, extract_token_from_request
+from core.profile_engine import extract_text_from_bytes, parse_profile, analyze_profile, classify_candidate_type
 from core.vector_store import vector_store
-
-from core.security import mask_pii_enhanced
+from core.rate_limit import limiter
+from core.security import mask_pii_enhanced, scrub_parsed_profile_pii
 
 def chunk_text(text: str, chunk_size: int = 150) -> list:
     words = text.split()
@@ -34,66 +35,63 @@ router = APIRouter()
 
 
 class PasteResumeRequest(BaseModel):
-    text: str
-    name: str = "Pasted Resume"  # Optional label
+    text: str = Field(..., min_length=100, max_length=50_000)
+    name: str = Field(default="Pasted Resume", max_length=80)
 
 
 @router.post("/upload")
+@limiter.limit("5/minute")
 async def upload_resume(
+    request: Request,
     file: UploadFile = File(...),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Upload a resume (PDF/DOCX/TXT), parse it, and generate profile intelligence.
-
-    Returns the parsed profile with strengths, weaknesses, and pressure points.
+    Upload a resume (PDF/DOCX/TXT), parse it strictly in memory, and generate profile intelligence.
+    Never writes raw candidate resumes to disk or transmits them to external OCR services.
     """
 
     # Enforce limit of 5 personas
     count_res = await db.execute(select(func.count(Profile.id)).where(Profile.user_id == user.id))
-    if count_res.scalar() >= 5:
+    if (count_res.scalar() or 0) >= 5:
         raise HTTPException(status_code=400, detail="Maximum 5 personas allowed. Delete an existing one to add more.")
 
     # Validate file type
-    allowed_extensions = {".pdf", ".docx", ".doc", ".txt"}
+    allowed_extensions = {".pdf", ".docx", ".txt"}
     ext = os.path.splitext(file.filename or "")[1].lower()
     if ext not in allowed_extensions:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported file type: {ext}. Allowed: {', '.join(allowed_extensions)}"
+            detail=f"Unsupported file type: {ext}. Allowed: {', '.join(sorted(allowed_extensions))}"
         )
-        
+
     content = await file.read()
     if len(content) > 10_485_760:  # 10 MB limit
         raise HTTPException(status_code=400, detail="File too large (max 10MB)")
 
-    # Save file to disk
-    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-    file_id = str(uuid.uuid4())
-    save_filename = f"{file_id}{ext}"  # Secure filename to prevent path traversal
-    save_path = os.path.join(settings.UPLOAD_DIR, save_filename)
-
-    with open(save_path, "wb") as f:
-        f.write(content)
+    save_filename = f"upload_{uuid.uuid4().hex[:8]}{ext}"
 
     try:
-        # Extract text
-        raw_text = await extract_text_from_file(save_path)
-
-        # Delete raw file immediately after extraction (Data Minimization)
+        # Extract text strictly in memory — zero disk persistence, zero external OCR
         try:
-            os.remove(save_path)
-        except Exception:
-            pass
+            raw_text = await extract_text_from_bytes(content, ext)
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
 
         raw_text = mask_pii_enhanced(raw_text)
 
-        if not raw_text.strip():
-            raise HTTPException(status_code=400, detail="Could not extract text from file. Is it empty or image-only?")
+        if len(raw_text.strip()) < 50:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Could not extract selectable text from this file. "
+                    "Image-only/scanned PDFs are blocked for privacy; please export a text-selectable PDF/DOCX or use Paste Resume."
+                ),
+            )
 
-        # Parse profile via LLM
-        parsed = await parse_profile(raw_text)
+        # Parse profile via LLM and scrub any residual PII fields
+        parsed = scrub_parsed_profile_pii(await parse_profile(raw_text))
 
         # Generate intelligence report
         intelligence = await analyze_profile(parsed)
@@ -112,10 +110,9 @@ async def upload_resume(
         db.add(profile)
         await db.flush()
 
-        # Index resume for semantic search
+        # Index masked resume chunks for semantic search
         try:
             chunks = chunk_text(raw_text)
-            import asyncio
             await asyncio.to_thread(vector_store.index_resume, str(profile.id), chunks)
         except Exception as e:
             print(f"Warning: Failed to index resume: {e}")
@@ -169,7 +166,9 @@ async def list_profiles(
 
 
 @router.post("/paste")
+@limiter.limit("5/minute")
 async def paste_resume(
+    request: Request,
     body: PasteResumeRequest,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -180,6 +179,11 @@ async def paste_resume(
     No file needed — just paste your resume content as plain text.
     Works with any text you can copy: LinkedIn About, resume copy-paste, CV text, etc.
     """
+    # Enforce same 5-persona limit as /upload
+    count_res = await db.execute(select(func.count(Profile.id)).where(Profile.user_id == user.id))
+    if (count_res.scalar() or 0) >= 5:
+        raise HTTPException(status_code=400, detail="Maximum 5 personas allowed. Delete an existing one to add more.")
+
     raw_text = body.text.strip()
     raw_text = mask_pii_enhanced(raw_text)
 
@@ -192,9 +196,11 @@ async def paste_resume(
             detail="Text is too short to be a resume. Please paste more content (at least 100 characters)."
         )
 
+    safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", body.name.strip())[:40] or "resume"
+
     try:
-        # Parse profile via LLM (same pipeline as file upload)
-        parsed = await parse_profile(raw_text)
+        # Parse profile via LLM and scrub any residual PII fields
+        parsed = scrub_parsed_profile_pii(await parse_profile(raw_text))
 
         # Generate intelligence report
         intelligence = await analyze_profile(parsed)
@@ -202,7 +208,7 @@ async def paste_resume(
         # Save to database — mark as pasted
         profile = Profile(
             user_id=user.id,
-            resume_filename=f"pasted_{body.name.replace(' ', '_')}.txt",
+            resume_filename=f"pasted_{safe_name}.txt",
             raw_text=raw_text,
             parsed_profile=parsed,
             strengths=intelligence.get("strengths", []),
@@ -213,10 +219,9 @@ async def paste_resume(
         db.add(profile)
         await db.flush()
 
-        # Index resume for semantic search
+        # Index masked resume chunks for semantic search
         try:
             chunks = chunk_text(raw_text)
-            import asyncio
             await asyncio.to_thread(vector_store.index_resume, str(profile.id), chunks)
         except Exception as e:
             print(f"Warning: Failed to index resume: {e}")
@@ -245,30 +250,56 @@ async def paste_resume(
 
 @router.delete("/account/delete")
 async def delete_account(
+    request: Request,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Delete the user account and all associated data."""
+    """Delete the user account and all associated data (DB, ChromaDB, active sessions, JWT)."""
     from db.tables import Interview, Evaluation
     from sqlalchemy import delete
-    
-    # 1. Delete all evaluations
+    from core.memory_engine import delete_session
+    from api.stt_proxy import evict_interview_keywords
+
+    # Gather profile & interview IDs for full erasure across ChromaDB and in-memory caches
+    prof_rows = await db.execute(select(Profile.id).where(Profile.user_id == user.id))
+    profile_ids = [row[0] for row in prof_rows.all()]
+
     interviews = await db.execute(select(Interview.id).where(Interview.user_id == user.id))
     interview_ids = [row[0] for row in interviews.all()]
+
+    # 1. Delete all evaluations
     if interview_ids:
         await db.execute(delete(Evaluation).where(Evaluation.interview_id.in_(interview_ids)))
-        
+
     # 2. Delete all interviews
     await db.execute(delete(Interview).where(Interview.user_id == user.id))
-    
+
     # 3. Delete all profiles
     await db.execute(delete(Profile).where(Profile.user_id == user.id))
-    
+
     # 4. Delete the user
     await db.execute(delete(User).where(User.id == user.id))
-    
+
     await db.commit()
-    
+
+    # 5. Purge vector store resume chunks & in-memory session/keyword caches
+    for pid in profile_ids:
+        await asyncio.to_thread(vector_store.delete_resume, str(pid))
+    for iid in interview_ids:
+        delete_session(str(iid))
+        evict_interview_keywords(str(iid))
+
+    # 6. Revoke active JWT and clear auth cookie
+    revoke_token(extract_token_from_request(request))
+    response.delete_cookie(
+        key="auth_token",
+        path="/",
+        httponly=True,
+        secure=not settings.DEBUG,
+        samesite="lax",
+    )
+
     return {"status": "success", "message": "Account and all associated data deleted completely."}
 
 @router.delete("/{profile_id}")
@@ -277,7 +308,7 @@ async def delete_profile(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Delete a profile."""
+    """Delete a profile and purge its ChromaDB embeddings and active interview caches."""
     result = await db.execute(
         select(Profile).where(Profile.id == profile_id, Profile.user_id == user.id)
     )
@@ -288,6 +319,8 @@ async def delete_profile(
 
     from db.tables import Interview, Evaluation
     from sqlalchemy import delete
+    from core.memory_engine import delete_session
+    from api.stt_proxy import evict_interview_keywords
 
     # Delete associated evaluations (since they depend on interviews)
     interviews = await db.execute(select(Interview.id).where(Interview.profile_id == profile_id))
@@ -301,6 +334,12 @@ async def delete_profile(
     # Delete the profile
     await db.delete(profile)
     await db.commit()
+
+    # Purge ChromaDB resume chunks & in-memory caches
+    await asyncio.to_thread(vector_store.delete_resume, str(profile_id))
+    for iid in interview_ids:
+        delete_session(str(iid))
+        evict_interview_keywords(str(iid))
 
     return {"status": "success", "message": "Profile deleted"}
 

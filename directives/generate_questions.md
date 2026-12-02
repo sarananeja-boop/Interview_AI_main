@@ -8,7 +8,7 @@ Validate and ingest new JSON-based interview questions into the database and vec
 - Format must match the `Question` schema.
 
 ## Tools / Scripts to Use
-- `execution/question_ingestion.py`: Run this script with the path to the JSON file to validate the schema and ingest into ChromaDB.
+- `backend/scripts/index_questions.py`: Run this script to load and upsert validated questions from `data/questions/` into ChromaDB.
 
 ## Outputs
 - Validated questions added to `data/questions/`.

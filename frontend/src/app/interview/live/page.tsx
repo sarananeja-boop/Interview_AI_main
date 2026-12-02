@@ -416,6 +416,7 @@ function LiveContent() {
     }
 
     try {
+      intentionalCloseRef.current = false;
       if (browserRecognitionRef.current) {
         try { browserRecognitionRef.current.stop(); } catch {}
       }
@@ -596,6 +597,18 @@ function LiveContent() {
         if (!intentionalCloseRef.current && !isCompleteRef.current) {
           console.warn("Deepgram WebSocket closed — switching to browser speech recognition fallback.");
           wsRef.current = null;
+          if (processorRef.current) {
+            try { processorRef.current.disconnect(); } catch {}
+            processorRef.current = null;
+          }
+          if (audioContextRef.current) {
+            audioContextRef.current.close().catch(() => {});
+            audioContextRef.current = null;
+          }
+          if (streamRef.current) {
+            streamRef.current.getTracks().forEach((t) => t.stop());
+            streamRef.current = null;
+          }
           startBrowserSTT();
         } else {
           setIsListening(false);

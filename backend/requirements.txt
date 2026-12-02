@@ -18,6 +18,14 @@ bcrypt>=4.2.0
 
 # Resume Parsing
 PyMuPDF>=1.24.0
+python-docx>=1.1.0
+
+# Optional Google Cloud TTS Fallback
+google-cloud-texttospeech>=2.16.0
+
+# Testing
+pytest>=8.0.0
+pytest-asyncio>=0.24.0
 
 # Vector DB + Embeddings
 chromadb>=0.5.0

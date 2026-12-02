@@ -41,8 +41,8 @@ insert_screenshot.py
 smart_crop.py
 scratch_ocr_test.py
 query.py
-test_*.py
-backend/test*.py
+/test_*.py
+/backend/test*.py
 execution/cost_interview_sim.py
 
 
