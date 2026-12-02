@@ -137,7 +137,16 @@ export default function HistoryPage() {
             <h1 className="page-title">Interview History</h1>
             <p className="page-subtitle">Review your past sessions, scores, and feedback.</p>
           </div>
-          <div className="header-actions" style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+          <div className="header-actions" style={{ display: 'flex', gap: '0.85rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: "0.55rem 1rem", fontSize: "0.84rem" }}
+              onClick={() => router.push("/dashboard/practice")}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: 17 }}>casino</span>
+              Practice Arena
+            </button>
             {interviews.length > 0 && (
               <button 
                 className="action-btn delete-all-btn" 
@@ -418,67 +427,72 @@ export default function HistoryPage() {
           border: 1px solid var(--border-subtle);
           border-radius: 8px;
           font-family: var(--font-sans);
-          font-size: 0.8rem;
-          font-weight: 500;
+          font-size: 0.84rem;
+          font-weight: 600;
           color: var(--on-surface-variant);
           background: var(--surface);
           cursor: pointer;
-          transition: all 0.15s ease;
+          transition: transform 140ms var(--ease-out), background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+        }
+
+        .filter-btn:active {
+          transform: scale(0.96);
         }
 
         .filter-btn:hover {
-          border-color: rgba(0, 0, 0, 0.15);
+          border-color: var(--primary);
           color: var(--on-surface);
         }
 
         .filter-active {
           background: var(--primary);
-          color: white;
+          color: var(--on-primary);
           border-color: var(--primary);
         }
 
         .filter-active:hover {
           background: var(--primary-container);
           border-color: var(--primary-container);
-          color: white;
+          color: var(--on-primary-container);
         }
 
         .filter-count {
-          font-size: 0.7rem;
-          font-weight: 600;
-          background: rgba(0, 0, 0, 0.06);
-          padding: 0.1rem 0.4rem;
-          border-radius: 4px;
-          min-width: 1.2rem;
+          font-size: 0.74rem;
+          font-weight: 700;
+          font-variant-numeric: tabular-nums;
+          background: color-mix(in srgb, var(--on-surface) 8%, transparent);
+          padding: 0.1rem 0.45rem;
+          border-radius: 6px;
+          min-width: 1.3rem;
           text-align: center;
         }
 
         .filter-active .filter-count {
-          background: rgba(255, 255, 255, 0.2);
+          background: color-mix(in srgb, var(--on-primary) 16%, transparent);
         }
 
         /* ── Sessions List ── */
         .sessions-list {
           display: flex;
           flex-direction: column;
-          gap: 0.625rem;
-          animation: slideUp 0.6s ease-out 0.15s both;
+          gap: 0.75rem;
         }
 
         .session-card {
           display: flex;
           align-items: stretch;
           gap: 1.25rem;
-          padding: 1.25rem 1.5rem;
+          padding: 1.35rem 1.5rem;
           background: var(--surface);
-          border: 1px solid var(--border-subtle);
-          border-radius: 12px;
-          transition: all 0.2s ease;
+          border: var(--border-subtle);
+          border-radius: 16px;
+          transition: transform 160ms var(--ease-out), border-color 160ms ease, box-shadow 160ms ease;
         }
 
         .session-card:hover {
-          border-color: rgba(0, 0, 0, 0.1);
-          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+          transform: translateY(-1px);
+          border-color: color-mix(in srgb, var(--primary) 35%, var(--outline-variant));
+          box-shadow: var(--shadow-md);
         }
 
         /* Score Circle */
@@ -489,15 +503,16 @@ export default function HistoryPage() {
         }
 
         .score-circle {
-          width: 52px;
-          height: 52px;
-          border-radius: 50%;
+          width: 54px;
+          height: 54px;
+          border-radius: 14px;
           display: flex;
           align-items: center;
           justify-content: center;
-          font-size: 0.95rem;
+          font-size: 1rem;
           font-weight: 700;
-          font-family: var(--font-sans);
+          font-family: var(--font-display);
+          font-variant-numeric: tabular-nums;
           flex-shrink: 0;
         }
 

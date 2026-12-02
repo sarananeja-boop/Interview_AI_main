@@ -28,7 +28,7 @@ function ReviewContent() {
   const [verbosity, setVerbosity] = useState<"detailed" | "concise">("detailed");
   const [expandAllDetails, setExpandAllDetails] = useState(false);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<"evaluation" | "transcript">("evaluation");
+  const [activeTab, setActiveTab] = useState<"overview" | "coaching" | "speech" | "roadmap">("overview");
   const [localClips, setLocalClips] = useState<Record<number, Blob>>({});
   const [playingTurn, setPlayingTurn] = useState<number | null>(null);
   const replayAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -237,467 +237,525 @@ function ReviewContent() {
           </div>
         </div>
 
-        <div className="tab-switcher">
-          <button 
-            className={`tab-btn ${activeTab === "evaluation" ? "active" : ""}`}
-            onClick={() => setActiveTab("evaluation")}
-          >
-            Intelligence Report
-          </button>
-          <button 
-            className={`tab-btn ${activeTab === "transcript" ? "active" : ""}`}
-            onClick={() => setActiveTab("transcript")}
-          >
-            Raw Transcript
-          </button>
-        </div>
-
-        {activeTab === "evaluation" ? (
-          <div className="evaluation-layout">
-            {/* 1. Hero Intelligence Card */}
-            <section className="glass-card hero-card">
-              <div className="hero-bg-decoration" />
-              <div className="hero-content">
-                {/* Score */}
-                <div className="score-container">
-                  <svg className="circular-chart" viewBox="0 0 36 36">
-                    <path className="circle-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                    <path className="circle" style={{ strokeDasharray: `${overallScore * 10}, 100`, stroke: getScoreColor(overallScore) }} d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                  </svg>
-                  <div className="score-text">
-                    <span className="score-value" style={{ color: getScoreColor(overallScore) }}>{overallScore.toFixed(1)}</span>
-                    <span className="score-label">Overall Index</span>
-                  </div>
-                </div>
-
-                {/* Executive Summary */}
-                <div className="executive-summary">
-                  <div className="status-badge">
-                    <span className="material-symbols-outlined" style={{ fontSize: 14 }}>bolt</span>
-                    Analysis Complete
-                  </div>
-                  <h2 className="hero-title">Interview Assessment</h2>
-                  
-                  {/* Replaced small metrics grid with dedicated section below */}
-
-                  <p className="assessment-text">
-                    {overallAssessment || "No overall assessment available."}
-                  </p>
-                  
-                  {candidatePotential && (
-                    <p className="potential-text mt-4">
-                      <strong>Candidate Potential:</strong> {candidatePotential}
-                    </p>
-                  )}
-                  {panelPerception && (
-                    <p className="perception-text mt-2">
-                      <strong>Panel Perception:</strong> &ldquo;{panelPerception}&rdquo;
-                    </p>
-                  )}
-                  {skillState && (
-                    <div
-                      style={{
-                        marginTop: "0.75rem",
-                        padding: "0.75rem 1rem",
-                        borderRadius: "0.85rem",
-                        background: "var(--surface-container)",
-                        border: "1px solid var(--outline-variant)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "1rem",
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                        <span className="material-symbols-outlined" style={{ fontSize: 18, color: "var(--primary)" }}>
-                          military_tech
-                        </span>
-                        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--on-surface)" }}>
-                          Current Difficulty Level: {skillState.tier_label || `Tier ${skillState.current_tier}`}
-                        </span>
-                      </div>
-                      <span style={{ fontSize: "0.78rem", color: "var(--on-surface-variant)" }}>
-                        {skillState.unlock_next}
-                      </span>
-                    </div>
-                  )}
-                </div>
+        {/* 1. Persistent Executive Verdict Hero */}
+        <section className="glass-card hero-card">
+          <div className="hero-bg-decoration" />
+          <div className="hero-content">
+            {/* Score */}
+            <div className="score-container">
+              <svg className="circular-chart" viewBox="0 0 36 36">
+                <path className="circle-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                <path className="circle" style={{ strokeDasharray: `${overallScore * 10}, 100`, stroke: getScoreColor(overallScore) }} d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+              </svg>
+              <div className="score-text">
+                <span className="score-value" style={{ color: getScoreColor(overallScore), fontVariantNumeric: "tabular-nums" }}>{overallScore.toFixed(1)}</span>
+                <span className="score-label">Overall Index</span>
               </div>
-            </section>
+            </div>
 
-            {/* 2. Matrix & Progress (Dimension Scores) */}
-            <section className="matrix-section">
-              <div className="glass-card matrix-card">
-                <div className="section-header">
-                  <div>
-                    <h3 className="section-title">Performance Matrix</h3>
-                    <p className="section-subtitle">Dimensional vector analysis of traits.</p>
-                  </div>
-                </div>
-                
-                <div className="dimensions-list">
-                  {dimensions.map((d, i) => (
-                    <div key={i} className="dimension-item">
-                      <div className="dimension-header">
-                        <span className="dimension-name">{formatDimension(d.dimension)}</span>
-                        <span className="dimension-score" style={{ color: getScoreColor(d.score) }}>
-                          {d.score.toFixed(1)}/10
-                        </span>
-                      </div>
-                      <div className="dimension-bar">
-                        <div className="dimension-bar-fill" style={{ width: `${d.score * 10}%`, background: getScoreColor(d.score) }} />
-                      </div>
-                      <p className={`dimension-reason ${verbosity === "concise" && !expandAllDetails ? "concise-clamp" : ""}`}>{d.reasoning}</p>
-                    </div>
-                  ))}
-                </div>
+            {/* Executive Summary */}
+            <div className="executive-summary">
+              <div className="status-badge">
+                <span className="material-symbols-outlined" style={{ fontSize: 14 }}>bolt</span>
+                Analysis Complete
               </div>
-            </section>
+              <h1 className="hero-title">Interview Assessment</h1>
 
-            {/* 3. Behavioral Analysis */}
-            {hasBehavioralMetrics && (
-              <section className="behavioral-section layered-card" style={{ padding: "2rem", borderRadius: "1.5rem" }}>
-                <div className="section-header">
-                  <h3 className="section-title">Behavioral {"&"} Non-Verbal Analysis</h3>
-                  <p className="section-subtitle">Real-time webcam metrics captured during the interview.</p>
-                </div>
-                {behavioralMetrics.multiple_people_detected && (
-                  <div className="warning-alert">
-                    <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>warning</span>
-                    <strong>Multiple people detected in the webcam frame during this session.</strong>
-                  </div>
-                )}
-                {behavioralMetrics.inappropriate_gesture && (
-                  <div className="warning-alert">
-                    <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>warning</span>
-                    <strong>An inappropriate gesture was detected during the interview. This is a severe professionalism violation.</strong>
-                  </div>
-                )}
-                {behavioralMetrics.phone_violation && (
-                  <div className="warning-alert">
-                    <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>warning</span>
-                    <strong>A cell phone was detected in the frame. Phone use is strictly prohibited.</strong>
-                  </div>
-                )}
-                {Number(behavioralMetrics.tab_switch_count || 0) >= 2 && (
-                  <div className="warning-alert">
-                    <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>tab</span>
-                    <strong>Switched away from the interview tab {Number(behavioralMetrics.tab_switch_count)} times during the session.</strong>
-                  </div>
-                )}
-                {behavioralMetrics.paste_detected && (
-                  <div className="warning-alert">
-                    <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>content_paste</span>
-                    <strong>Large clipboard paste detected into the answer box during this session.</strong>
-                  </div>
-                )}
-                <div className="metrics-grid behavioral-metrics-grid">
-                  <div className="metric-box">
-                    <p className="metric-label">Face Visibility</p>
-                    <p className="metric-value">{Math.round((behavioralMetrics.face_visible_pct || 0) * 100)}%</p>
-                    <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>Consistency of candidate framing within the camera view.</p>
-                  </div>
-                  <div className="metric-box">
-                    <p className="metric-label">Eye Contact</p>
-                    <p className="metric-value">{Math.round((behavioralMetrics.eye_contact_score || 0) * 100)}%</p>
-                    <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>Engagement and focus tracking relative to the lens.</p>
-                  </div>
-                  <div className="metric-box">
-                    <p className="metric-label">Posture Stability</p>
-                    <p className="metric-value">
-                      {behavioralMetrics.posture_score !== undefined && behavioralMetrics.posture_score >= 0
-                        ? `${Math.round(behavioralMetrics.posture_score * 100)}%`
-                        : "N/A"}
-                    </p>
-                    <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>Upright positioning and body language confidence.</p>
-                    {behavioralMetrics.reclined_pct !== undefined && behavioralMetrics.reclined_pct > 0.1 && (
-                      <span style={{ marginTop: "0.4rem", display: "inline-block", fontSize: "0.75rem", padding: "0.2rem 0.5rem", borderRadius: "6px", background: "rgba(239, 68, 68, 0.15)", color: "#ef4444", fontWeight: 500 }}>
-                        Reclined {Math.round(behavioralMetrics.reclined_pct * 100)}% of session
-                      </span>
-                    )}
-                  </div>
-                  <div className="metric-box">
-                    <p className="metric-label">Looking Down</p>
-                    <p className="metric-value">{behavioralMetrics.looking_down_count || 0} times</p>
-                    <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>Instances of averting gaze or checking notes.</p>
-                  </div>
-                </div>
-              </section>
-            )}
+              <p className="assessment-text">
+                {overallAssessment || "No overall assessment available."}
+              </p>
 
-            {/* 3b. Speech Delivery Analytics & On-Device Replay Privacy Notice */}
-            {(speechAnalytics || localClipCount > 0) && (
-              <section className="behavioral-section layered-card" style={{ padding: "2rem", borderRadius: "1.5rem" }}>
-                <div className="section-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap" }}>
-                  <div>
-                    <h3 className="section-title">Speech Delivery &amp; Anti-Bluff Analytics</h3>
-                    <p className="section-subtitle">Measured directly from your spoken responses (pacing, filler words, hedging, and honesty).</p>
-                  </div>
-                  {localClipCount > 0 && (
-                    <button
-                      className="btn-ghost no-print"
-                      onClick={handleClearLocalClips}
-                      style={{ fontSize: "0.78rem", color: "var(--error)" }}
-                    >
-                      <span className="material-symbols-outlined" style={{ fontSize: 16 }}>delete</span>
-                      Clear {localClipCount} Local Audio Clip{localClipCount !== 1 ? "s" : ""}
-                    </button>
-                  )}
-                </div>
-
-                {speechAnalytics && (
-                  <div className="metrics-grid behavioral-metrics-grid" style={{ marginTop: "1rem" }}>
-                    <div className="metric-box">
-                      <p className="metric-label">Avg Speaking Pace</p>
-                      <p className="metric-value">
-                        {speechAnalytics.avg_wpm ? `${speechAnalytics.avg_wpm} WPM` : "Typed"}
-                      </p>
-                      <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>
-                        Ideal MBA interview range: 110–155 WPM.
-                      </p>
-                    </div>
-                    <div className="metric-box">
-                      <p className="metric-label">Filler Words</p>
-                      <p className="metric-value">{speechAnalytics.total_fillers ?? 0}</p>
-                      <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>
-                        {speechAnalytics.top_fillers && Object.keys(speechAnalytics.top_fillers).length > 0
-                          ? `Top: ${Object.entries(speechAnalytics.top_fillers).map(([k, v]) => `"${k}" (${v})`).join(", ")}`
-                          : "Clean delivery — no filler clusters detected."}
-                      </p>
-                    </div>
-                    <div className="metric-box">
-                      <p className="metric-label">Self-Doubt Hedging</p>
-                      <p className="metric-value">{speechAnalytics.hedging_instances ?? 0}</p>
-                      <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>
-                        {speechAnalytics.hedging_phrases?.length
-                          ? `Detected: ${speechAnalytics.hedging_phrases.join(", ")}`
-                          : "No apologetic qualifiers detected."}
-                      </p>
-                    </div>
-                    <div className="metric-box">
-                      <p className="metric-label">Ramble / Honesty</p>
-                      <p className="metric-value">
-                        {speechAnalytics.ramble_turns ?? 0} rambles · {speechAnalytics.graceful_unknown_count ?? 0} honest pivots
-                      </p>
-                      <p className="dimension-reason" style={{ marginTop: "0.5rem", fontSize: "0.8rem" }}>
-                        Calm &ldquo;I don&apos;t know&rdquo; pivots beat bluffing every time.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
+              {candidatePotential && (
+                <p className="potential-text mt-4">
+                  <strong>Candidate Potential:</strong> {candidatePotential}
+                </p>
+              )}
+              {panelPerception && (
+                <p className="perception-text mt-2">
+                  <strong>Panel Perception:</strong> &ldquo;{panelPerception}&rdquo;
+                </p>
+              )}
+              {skillState && (
                 <div
                   style={{
-                    marginTop: "1.25rem",
-                    padding: "0.85rem 1rem",
+                    marginTop: "0.75rem",
+                    padding: "0.75rem 1rem",
                     borderRadius: "0.85rem",
                     background: "var(--surface-container)",
                     border: "1px solid var(--outline-variant)",
                     display: "flex",
                     alignItems: "center",
-                    gap: "0.65rem",
-                    fontSize: "0.8rem",
-                    color: "var(--on-surface-variant)",
+                    justifyContent: "space-between",
+                    gap: "1rem",
+                    flexWrap: "wrap",
                   }}
                 >
-                  <span className="material-symbols-outlined" style={{ fontSize: 18, color: "var(--primary)", flexShrink: 0 }}>
-                    verified_user
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <span className="material-symbols-outlined" style={{ fontSize: 18, color: "var(--primary)" }}>
+                      military_tech
+                    </span>
+                    <span style={{ fontSize: "0.86rem", fontWeight: 600, color: "var(--on-surface)" }}>
+                      Current Difficulty Level: {skillState.tier_label || `Tier ${skillState.current_tier}`}
+                    </span>
+                  </div>
+                  <span style={{ fontSize: "0.8rem", color: "var(--on-surface-variant)" }}>
+                    {skillState.unlock_next}
                   </span>
-                  <span>{LOCAL_PRIVACY_NOTE}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* 4-Tab Executive Dossier Bar */}
+        <div className="tab-switcher no-print" role="tablist" aria-label="Evaluation report sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "overview"}
+            className={`tab-btn ${activeTab === "overview" ? "active" : ""}`}
+            onClick={() => setActiveTab("overview")}
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: 18 }}>analytics</span>
+            Score Matrix &amp; Presence
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "coaching"}
+            className={`tab-btn ${activeTab === "coaching" ? "active" : ""}`}
+            onClick={() => setActiveTab("coaching")}
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: 18 }}>rate_review</span>
+            Coaching &amp; Rewrites ({weakAnswers.length + strengths.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "speech"}
+            className={`tab-btn ${activeTab === "speech" ? "active" : ""}`}
+            onClick={() => setActiveTab("speech")}
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: 18 }}>graphic_eq</span>
+            Speech &amp; Transcript
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "roadmap"}
+            className={`tab-btn ${activeTab === "roadmap" ? "active" : ""}`}
+            onClick={() => setActiveTab("roadmap")}
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: 18 }}>trending_up</span>
+            Action Plan ({improvementPlan.length})
+          </button>
+        </div>
+
+        <div className="evaluation-layout">
+          {/* TAB 1: SCORE MATRIX & NON-VERBAL PRESENCE */}
+          {activeTab === "overview" && (
+            <>
+              <section className="matrix-section">
+                <div className="glass-card matrix-card">
+                  <div className="section-header">
+                    <div>
+                      <h2 className="section-title">Performance Matrix</h2>
+                      <p className="section-subtitle">Dimensional vector analysis of your interview performance.</p>
+                    </div>
+                  </div>
+
+                  <div className="dimensions-list">
+                    {dimensions.map((d, i) => (
+                      <div key={i} className="dimension-item">
+                        <div className="dimension-header">
+                          <span className="dimension-name">{formatDimension(d.dimension)}</span>
+                          <span className="dimension-score" style={{ color: getScoreColor(d.score), fontVariantNumeric: "tabular-nums" }}>
+                            {d.score.toFixed(1)}/10
+                          </span>
+                        </div>
+                        <div className="dimension-bar">
+                          <div className="dimension-bar-fill" style={{ width: `${d.score * 10}%`, background: getScoreColor(d.score) }} />
+                        </div>
+                        <p className={`dimension-reason ${verbosity === "concise" && !expandAllDetails ? "concise-clamp" : ""}`}>{d.reasoning}</p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </section>
-            )}
 
-            {/* 4. Coaching Annotations */}
+              {hasBehavioralMetrics && (
+                <section className="behavioral-section layered-card" style={{ padding: "2rem", borderRadius: "1.5rem" }}>
+                  <div className="section-header">
+                    <h2 className="section-title">Behavioral {"&"} Non-Verbal Analysis</h2>
+                    <p className="section-subtitle">Real-time on-device webcam metrics captured during the interview.</p>
+                  </div>
+                  {behavioralMetrics.multiple_people_detected && (
+                    <div className="warning-alert">
+                      <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>warning</span>
+                      <strong>Multiple people detected in the webcam frame during this session.</strong>
+                    </div>
+                  )}
+                  {behavioralMetrics.inappropriate_gesture && (
+                    <div className="warning-alert">
+                      <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>warning</span>
+                      <strong>An inappropriate gesture was detected during the interview. This is a severe professionalism violation.</strong>
+                    </div>
+                  )}
+                  {behavioralMetrics.phone_violation && (
+                    <div className="warning-alert">
+                      <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>warning</span>
+                      <strong>A cell phone was detected in the frame. Phone use is strictly prohibited.</strong>
+                    </div>
+                  )}
+                  {Number(behavioralMetrics.tab_switch_count || 0) >= 2 && (
+                    <div className="warning-alert">
+                      <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>tab</span>
+                      <strong>Switched away from the interview tab {Number(behavioralMetrics.tab_switch_count)} times during the session.</strong>
+                    </div>
+                  )}
+                  {behavioralMetrics.paste_detected && (
+                    <div className="warning-alert">
+                      <span className="material-symbols-outlined icon-box danger" style={{ padding: "0.4rem" }}>content_paste</span>
+                      <strong>Large clipboard paste detected into the answer box during this session.</strong>
+                    </div>
+                  )}
+                  <div className="metrics-grid behavioral-metrics-grid">
+                    <div className="metric-box">
+                      <p className="metric-label">Face Visibility</p>
+                      <p className="metric-value">{Math.round((behavioralMetrics.face_visible_pct || 0) * 100)}%</p>
+                      <p className="dimension-reason" style={{ marginTop: "0.5rem" }}>Consistency of candidate framing within the camera view.</p>
+                    </div>
+                    <div className="metric-box">
+                      <p className="metric-label">Eye Contact</p>
+                      <p className="metric-value">{Math.round((behavioralMetrics.eye_contact_score || 0) * 100)}%</p>
+                      <p className="dimension-reason" style={{ marginTop: "0.5rem" }}>Engagement and focus tracking relative to the lens.</p>
+                    </div>
+                    <div className="metric-box">
+                      <p className="metric-label">Posture Stability</p>
+                      <p className="metric-value">
+                        {behavioralMetrics.posture_score !== undefined && behavioralMetrics.posture_score >= 0
+                          ? `${Math.round(behavioralMetrics.posture_score * 100)}%`
+                          : "N/A"}
+                      </p>
+                      <p className="dimension-reason" style={{ marginTop: "0.5rem" }}>Upright positioning and body language confidence.</p>
+                      {behavioralMetrics.reclined_pct !== undefined && behavioralMetrics.reclined_pct > 0.1 && (
+                        <span style={{ marginTop: "0.4rem", display: "inline-block", fontSize: "0.78rem", padding: "0.2rem 0.55rem", borderRadius: "6px", background: "rgba(239, 68, 68, 0.15)", color: "var(--error)", fontWeight: 600 }}>
+                          Reclined {Math.round(behavioralMetrics.reclined_pct * 100)}% of session
+                        </span>
+                      )}
+                    </div>
+                    <div className="metric-box">
+                      <p className="metric-label">Looking Down</p>
+                      <p className="metric-value">{behavioralMetrics.looking_down_count || 0} times</p>
+                      <p className="dimension-reason" style={{ marginTop: "0.5rem" }}>Instances of averting gaze or checking notes.</p>
+                    </div>
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+
+          {/* TAB 2: COACHING ANNOTATIONS, 9/10 REWRITES & REDEMPTION LINKS */}
+          {activeTab === "coaching" && (
             <section className="coaching-section">
-              <h2 className="section-title" style={{ marginBottom: "1.5rem" }}>Coaching Annotations</h2>
-              
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: "1.25rem", flexWrap: "wrap", gap: "0.75rem" }}>
+                <h2 className="section-title">Coaching Annotations &amp; 9/10 Rewrites</h2>
+                <span style={{ fontSize: "0.84rem", color: "var(--on-surface-variant)" }}>
+                  Focus areas appear first so you can immediately redeem weak answers
+                </span>
+              </div>
+
               {strengths.length === 0 && weakAnswers.length === 0 ? (
                 <div className="layered-card" style={{ padding: "2rem", textAlign: "center", borderRadius: "1.5rem" }}>
-                  <span className="material-symbols-outlined" style={{ fontSize: "2.5rem", color: "var(--text-muted)", marginBottom: "1rem", display: "block" }}>school</span>
-                  <p style={{ color: "var(--text-muted)", fontSize: "0.95rem", lineHeight: "1.6" }}>
-                    No detailed coaching annotations were generated for this session. This can happen when the interview is very short or the evaluation model did not produce granular feedback.
-                    Try running a longer interview (5+ questions) for a more thorough analysis.
+                  <span className="material-symbols-outlined" style={{ fontSize: "2.5rem", color: "var(--on-surface-variant)", marginBottom: "1rem", display: "block" }}>school</span>
+                  <p style={{ color: "var(--on-surface-variant)", fontSize: "0.95rem", lineHeight: "1.6", maxWidth: "56ch", margin: "0 auto" }}>
+                    No detailed coaching annotations were generated for this session. Try running a longer interview (5+ questions) for granular turn-by-turn rewrites.
                   </p>
                 </div>
               ) : (
-              <div className="coaching-grid">
-                {/* Strengths */}
-                {strengths.map((str, i) => (
-                  <div key={`str-${i}`} className="layered-card strength-card">
-                    <div className="card-icon-header">
-                      <span className="material-symbols-outlined icon-box success">psychiatry</span>
-                      <h3 className="card-type-title">Primary Strength</h3>
-                    </div>
-                    <h4 className="card-focus-area">{(str.strength as string) || "Key Strength"}</h4>
-                    <div className="answer-block">
-                      <span className="block-label">Your Answer</span>
-                      <p className="block-text">"{(str.original as string)}"</p>
-                    </div>
-                    <p className="card-description">
-                      <strong>Impact:</strong> {(str.impact as string) || "—"}
-                    </p>
-                  </div>
-                ))}
-
-                {/* Weaknesses */}
-                {weakAnswers.map((wa, i) => {
-                  const turnNum = typeof wa.turn_number === "number" ? wa.turn_number : undefined;
-                  const hasClip = turnNum !== undefined && Boolean(localClips[turnNum]);
-                  const isPlayingThis = turnNum !== undefined && playingTurn === turnNum;
-                  const redeemParams = new URLSearchParams({
-                    drill: "redemption",
-                    ...(profileId ? { profileId } : {}),
-                    ...(interviewId ? { interviewId } : {}),
-                    ...(turnNum !== undefined ? { turn: String(turnNum) } : {}),
-                  });
-                  return (
-                    <div key={`wa-${i}`} className="layered-card weakness-card">
-                      <div className="critical-badge">CRITICAL FOCUS</div>
-                      <div className="card-icon-header">
-                        <span className="material-symbols-outlined icon-box danger">insights</span>
-                        <h3 className="card-type-title">Primary Growth Area</h3>
-                      </div>
-                      {Boolean(wa.question) && (
-                        <p style={{ fontSize: "0.82rem", color: "var(--outline)", marginBottom: "0.4rem" }}>
-                          <strong>Question:</strong> {String(wa.question)}
-                        </p>
-                      )}
-                      <h4 className="card-focus-area">{(wa.issue as string) || "Area for Improvement"}</h4>
-                      <div className="answer-block">
-                        <span className="block-label">Your Answer</span>
-                        <p className="block-text">&ldquo;{(wa.original as string)}&rdquo;</p>
-                      </div>
-                      <div className="rewrite-block">
-                        <span className="block-label highlight">9/10 Resume-Grounded Rewrite</span>
-                        <p className="block-text highlight">&ldquo;{(wa.suggested_rewrite as string)}&rdquo;</p>
-                      </div>
-                      <div
-                        className="no-print"
-                        style={{
-                          display: "flex",
-                          gap: "0.6rem",
-                          marginTop: "1rem",
-                          flexWrap: "wrap",
-                          alignItems: "center",
-                        }}
-                      >
-                        {hasClip && turnNum !== undefined && (
-                          <button
-                            className="btn-ghost"
-                            onClick={() => togglePlayLocalClip(turnNum)}
-                            style={{ fontSize: "0.8rem", padding: "0.45rem 0.85rem" }}
-                          >
-                            <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
-                              {isPlayingThis ? "stop_circle" : "play_circle"}
-                            </span>
-                            {isPlayingThis ? "Stop Replay" : "Play My Answer (Local)"}
-                          </button>
+                <div className="coaching-grid">
+                  {weakAnswers.map((wa, i) => {
+                    const turnNum = typeof wa.turn_number === "number" ? wa.turn_number : undefined;
+                    const hasClip = turnNum !== undefined && Boolean(localClips[turnNum]);
+                    const isPlayingThis = turnNum !== undefined && playingTurn === turnNum;
+                    const redeemParams = new URLSearchParams({
+                      drill: "redemption",
+                      ...(profileId ? { profileId } : {}),
+                      ...(interviewId ? { interviewId } : {}),
+                      ...(turnNum !== undefined ? { turn: String(turnNum) } : {}),
+                    });
+                    return (
+                      <div key={`wa-${i}`} className="layered-card weakness-card">
+                        <div className="critical-badge">CRITICAL FOCUS</div>
+                        <div className="card-icon-header">
+                          <span className="material-symbols-outlined icon-box danger">insights</span>
+                          <h3 className="card-type-title">Primary Growth Area</h3>
+                        </div>
+                        {Boolean(wa.question) && (
+                          <p style={{ fontSize: "0.85rem", color: "var(--on-surface-variant)", marginBottom: "0.5rem" }}>
+                            <strong>Question:</strong> {String(wa.question)}
+                          </p>
                         )}
-                        <button
-                          className="btn-ghost"
-                          onClick={() => router.push(`/dashboard/practice?${redeemParams.toString()}`)}
+                        <h4 className="card-focus-area">{(wa.issue as string) || "Area for Improvement"}</h4>
+                        <div className="answer-block">
+                          <span className="block-label">Your Answer</span>
+                          <p className="block-text">&ldquo;{(wa.original as string)}&rdquo;</p>
+                        </div>
+                        <div className="rewrite-block">
+                          <span className="block-label highlight">9/10 Resume-Grounded Rewrite</span>
+                          <p className="block-text highlight">&ldquo;{(wa.suggested_rewrite as string)}&rdquo;</p>
+                        </div>
+                        <div
+                          className="no-print"
                           style={{
-                            fontSize: "0.8rem",
-                            padding: "0.45rem 0.9rem",
-                            background: "var(--primary)",
-                            color: "var(--on-primary)",
-                            borderColor: "var(--primary)",
+                            display: "flex",
+                            gap: "0.6rem",
+                            marginTop: "1rem",
+                            flexWrap: "wrap",
+                            alignItems: "center",
                           }}
                         >
-                          <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
-                            replay
-                          </span>
-                          Redeem This Answer →
-                        </button>
+                          {hasClip && turnNum !== undefined && (
+                            <button
+                              className="btn-ghost"
+                              onClick={() => togglePlayLocalClip(turnNum)}
+                              style={{ fontSize: "0.82rem", padding: "0.45rem 0.85rem" }}
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                                {isPlayingThis ? "stop_circle" : "play_circle"}
+                              </span>
+                              {isPlayingThis ? "Stop Replay" : "Play My Answer (Local)"}
+                            </button>
+                          )}
+                          <button
+                            className="btn-ghost"
+                            onClick={() => router.push(`/dashboard/practice?${redeemParams.toString()}`)}
+                            style={{
+                              fontSize: "0.82rem",
+                              padding: "0.45rem 0.95rem",
+                              background: "var(--primary)",
+                              color: "var(--on-primary)",
+                              borderColor: "var(--primary)",
+                            }}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                              replay
+                            </span>
+                            Redeem This Answer →
+                          </button>
+                        </div>
                       </div>
+                    );
+                  })}
+
+                  {strengths.map((str, i) => (
+                    <div key={`str-${i}`} className="layered-card strength-card">
+                      <div className="card-icon-header">
+                        <span className="material-symbols-outlined icon-box success">psychiatry</span>
+                        <h3 className="card-type-title">Primary Strength</h3>
+                      </div>
+                      <h4 className="card-focus-area">{(str.strength as string) || "Key Strength"}</h4>
+                      <div className="answer-block">
+                        <span className="block-label">Your Answer</span>
+                        <p className="block-text">&ldquo;{(str.original as string)}&rdquo;</p>
+                      </div>
+                      <p className="card-description">
+                        <strong>Impact:</strong> {(str.impact as string) || "—"}
+                      </p>
                     </div>
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
               )}
             </section>
+          )}
 
-            {/* Improvement Plan */}
-            {improvementPlan.length > 0 && (
-              <section className="improvement-section layered-card" style={{ padding: "2rem", borderRadius: "1.5rem", marginTop: "2rem" }}>
-                <div className="improvement-header">
-                  <div className="improvement-header-left">
-                    <span className="material-symbols-outlined improvement-icon">trending_up</span>
-                    <h2 className="section-title">Improvement Roadmap</h2>
+          {/* TAB 3: SPEECH DELIVERY ANALYTICS & FULL TRANSCRIPT */}
+          {activeTab === "speech" && (
+            <>
+              {(speechAnalytics || localClipCount > 0) && (
+                <section className="behavioral-section layered-card" style={{ padding: "2rem", borderRadius: "1.5rem" }}>
+                  <div className="section-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap" }}>
+                    <div>
+                      <h2 className="section-title">Speech Delivery &amp; Anti-Bluff Analytics</h2>
+                      <p className="section-subtitle">Measured directly from your spoken responses (pacing, filler words, hedging, and honesty).</p>
+                    </div>
+                    {localClipCount > 0 && (
+                      <button
+                        className="btn-ghost no-print"
+                        onClick={handleClearLocalClips}
+                        style={{ fontSize: "0.8rem", color: "var(--error)" }}
+                      >
+                        <span className="material-symbols-outlined" style={{ fontSize: 16 }}>delete</span>
+                        Clear {localClipCount} Local Audio Clip{localClipCount !== 1 ? "s" : ""}
+                      </button>
+                    )}
                   </div>
-                  {verbosity === "concise" && (
-                    <button
-                      className="btn-ghost"
-                      onClick={() => setExpandAllDetails((v) => !v)}
-                      style={{ fontSize: "0.8rem" }}
-                    >
-                      {expandAllDetails ? "Switch to Concise" : "Show Full Details"}
-                    </button>
+
+                  {speechAnalytics && (
+                    <div className="metrics-grid behavioral-metrics-grid" style={{ marginTop: "1rem" }}>
+                      <div className="metric-box">
+                        <p className="metric-label">Avg Speaking Pace</p>
+                        <p className="metric-value">
+                          {speechAnalytics.avg_wpm ? `${speechAnalytics.avg_wpm} WPM` : "Typed"}
+                        </p>
+                        <p className="dimension-reason" style={{ marginTop: "0.5rem" }}>
+                          Ideal MBA interview range: 110–155 WPM.
+                        </p>
+                      </div>
+                      <div className="metric-box">
+                        <p className="metric-label">Filler Words</p>
+                        <p className="metric-value">{speechAnalytics.total_fillers ?? 0}</p>
+                        <p className="dimension-reason" style={{ marginTop: "0.5rem" }}>
+                          {speechAnalytics.top_fillers && Object.keys(speechAnalytics.top_fillers).length > 0
+                            ? `Top: ${Object.entries(speechAnalytics.top_fillers).map(([k, v]) => `"${k}" (${v})`).join(", ")}`
+                            : "Clean delivery — no filler clusters detected."}
+                        </p>
+                      </div>
+                      <div className="metric-box">
+                        <p className="metric-label">Self-Doubt Hedging</p>
+                        <p className="metric-value">{speechAnalytics.hedging_instances ?? 0}</p>
+                        <p className="dimension-reason" style={{ marginTop: "0.5rem" }}>
+                          {speechAnalytics.hedging_phrases?.length
+                            ? `Detected: ${speechAnalytics.hedging_phrases.join(", ")}`
+                            : "No apologetic qualifiers detected."}
+                        </p>
+                      </div>
+                      <div className="metric-box">
+                        <p className="metric-label">Ramble / Honesty</p>
+                        <p className="metric-value">
+                          {speechAnalytics.ramble_turns ?? 0} rambles · {speechAnalytics.graceful_unknown_count ?? 0} honest pivots
+                        </p>
+                        <p className="dimension-reason" style={{ marginTop: "0.5rem" }}>
+                          Calm &ldquo;I don&apos;t know&rdquo; pivots beat bluffing every time.
+                        </p>
+                      </div>
+                    </div>
                   )}
+
+                  <div
+                    style={{
+                      marginTop: "1.25rem",
+                      padding: "0.85rem 1rem",
+                      borderRadius: "0.85rem",
+                      background: "var(--surface-container)",
+                      border: "1px solid var(--outline-variant)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "0.65rem",
+                      fontSize: "0.84rem",
+                      color: "var(--on-surface-variant)",
+                    }}
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: 18, color: "var(--primary)", flexShrink: 0 }}>
+                      verified_user
+                    </span>
+                    <span>{LOCAL_PRIVACY_NOTE}</span>
+                  </div>
+                </section>
+              )}
+
+              <div className="transcript-layout">
+                <div className="glass-card transcript-card">
+                  <h2 className="section-title transcript-heading">Session Transcript &amp; On-Device Replay</h2>
+                  <div className="transcript-list">
+                    {((evaluation.conversation_log as any[]) || []).map((turn: any, i: number) => (
+                      <div
+                        key={i}
+                        className={`transcript-row ${turn.role === "interviewer" ? "transcript-row-interviewer" : "transcript-row-candidate"}`}
+                      >
+                        <div
+                          className="transcript-avatar"
+                          style={{
+                            background: turn.role === "interviewer" ? "var(--primary-container)" : "var(--secondary-container)",
+                            color: turn.role === "interviewer" ? "var(--on-primary-container)" : "var(--on-secondary-container)",
+                          }}
+                        >
+                          {turn.role === "interviewer" ? "I" : "U"}
+                        </div>
+                        <div className="transcript-body">
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                            <h4 className="transcript-speaker">
+                              {turn.role === "interviewer" ? "Interviewer" : "You"}
+                            </h4>
+                            {turn.role === "candidate" &&
+                              typeof turn.turn_number === "number" &&
+                              Boolean(localClips[turn.turn_number]) && (
+                                <button
+                                  className="btn-ghost no-print"
+                                  onClick={() => togglePlayLocalClip(turn.turn_number)}
+                                  style={{ fontSize: "0.78rem", padding: "0.28rem 0.7rem" }}
+                                >
+                                  <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
+                                    {playingTurn === turn.turn_number ? "stop_circle" : "play_circle"}
+                                  </span>
+                                  {playingTurn === turn.turn_number ? "Stop" : "Replay Local Audio"}
+                                </button>
+                              )}
+                          </div>
+                          <p className="transcript-text">
+                            {String(turn.content || "").replace(/<\/?candidate_answer>\s*/g, "")}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                    {((evaluation.conversation_log as any[]) || []).length === 0 && (
+                      <p className="text-muted">No transcript data available for this session.</p>
+                    )}
+                  </div>
                 </div>
+              </div>
+            </>
+          )}
+
+          {/* TAB 4: PRIORITIZED IMPROVEMENT ROADMAP */}
+          {activeTab === "roadmap" && (
+            <section className="improvement-section layered-card" style={{ padding: "2rem", borderRadius: "1.5rem" }}>
+              <div className="improvement-header">
+                <div className="improvement-header-left">
+                  <span className="material-symbols-outlined improvement-icon">trending_up</span>
+                  <h2 className="section-title">Improvement Roadmap</h2>
+                </div>
+                {verbosity === "concise" && (
+                  <button
+                    className="btn-ghost"
+                    onClick={() => setExpandAllDetails((v) => !v)}
+                    style={{ fontSize: "0.82rem" }}
+                  >
+                    {expandAllDetails ? "Switch to Concise" : "Show Full Details"}
+                  </button>
+                )}
+              </div>
+              {improvementPlan.length > 0 ? (
                 <ol className="improvement-list">
                   {(verbosity === "concise" && !expandAllDetails ? improvementPlan.slice(0, 3) : improvementPlan).map((item, i) => (
                     <li key={i}>{item}</li>
                   ))}
                 </ol>
-              </section>
-            )}
-          </div>
-        ) : (
-          /* Transcript Tab */
-          <div className="transcript-layout">
-            <div className="glass-card transcript-card">
-              <h2 className="section-title transcript-heading">Raw Transcript Log</h2>
-              <div className="transcript-list">
-                {((evaluation.conversation_log as any[]) || []).map((turn: any, i: number) => (
-                  <div
-                    key={i}
-                    className={`transcript-row ${turn.role === "interviewer" ? "transcript-row-interviewer" : "transcript-row-candidate"}`}
-                  >
-                    <div
-                      className="transcript-avatar"
-                      style={{
-                        background: turn.role === "interviewer" ? "var(--primary-container)" : "var(--secondary-container)",
-                        color: turn.role === "interviewer" ? "var(--on-primary-container)" : "var(--on-secondary-container)",
-                      }}
-                    >
-                      {turn.role === "interviewer" ? "I" : "U"}
-                    </div>
-                    <div className="transcript-body">
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
-                        <h4 className="transcript-speaker">
-                          {turn.role === "interviewer" ? "Interviewer" : "You"}
-                        </h4>
-                        {turn.role === "candidate" &&
-                          typeof turn.turn_number === "number" &&
-                          Boolean(localClips[turn.turn_number]) && (
-                            <button
-                              className="btn-ghost no-print"
-                              onClick={() => togglePlayLocalClip(turn.turn_number)}
-                              style={{ fontSize: "0.75rem", padding: "0.25rem 0.65rem" }}
-                            >
-                              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
-                                {playingTurn === turn.turn_number ? "stop_circle" : "play_circle"}
-                              </span>
-                              {playingTurn === turn.turn_number ? "Stop" : "Replay Local Audio"}
-                            </button>
-                          )}
-                      </div>
-                      <p className="transcript-text">
-                        {String(turn.content || "").replace(/<\/?candidate_answer>\s*/g, "")}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-                {((evaluation.conversation_log as any[]) || []).length === 0 && (
-                  <p className="text-muted">No transcript data available for this session.</p>
-                )}
+              ) : (
+                <p style={{ color: "var(--on-surface-variant)" }}>No action plan items generated for this session.</p>
+              )}
+
+              <div className="no-print" style={{ display: "flex", gap: "0.75rem", marginTop: "1.75rem", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => router.push("/dashboard/practice")}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 18 }}>casino</span>
+                  Practice Weak Spots in Arena
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => router.push("/interview/setup")}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 18 }}>play_arrow</span>
+                  Start Next Mock Interview
+                </button>
               </div>
-            </div>
-          </div>
-        )}
+            </section>
+          )}
+        </div>
       </main>
 
       <style jsx>{`
@@ -748,30 +806,39 @@ function ReviewContent() {
 
         .tab-switcher {
           display: flex;
-          gap: 1rem;
-          margin-bottom: 1rem;
+          gap: 0.65rem;
+          flex-wrap: wrap;
         }
 
         .tab-btn {
-          padding: 0.75rem 1.5rem;
+          display: inline-flex;
+          align-items: center;
+          gap: 0.45rem;
+          padding: 0.7rem 1.2rem;
           border-radius: 12px;
           background: var(--surface-container);
           border: 1px solid var(--outline-variant);
           color: var(--on-surface-variant);
+          font-size: 0.88rem;
           font-weight: 600;
           cursor: pointer;
-          transition: all 0.2s ease;
+          transition: transform 150ms var(--ease-out), background-color 180ms ease, border-color 180ms ease, color 180ms ease;
           font-family: var(--font-sans);
+        }
+
+        .tab-btn:active {
+          transform: scale(0.97);
         }
 
         .tab-btn:hover {
           background: var(--surface-container-high);
+          color: var(--on-surface);
         }
 
         .tab-btn.active {
-          background: var(--primary-container);
+          background: var(--primary);
           border-color: var(--primary);
-          color: var(--on-primary-container);
+          color: var(--on-primary);
           box-shadow: var(--shadow-sm);
         }
 

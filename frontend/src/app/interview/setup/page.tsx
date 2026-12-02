@@ -304,24 +304,34 @@ function SetupContent() {
 
         {error && <div className="auth-error">{error}</div>}
 
-        {/* CTA Button */}
-        <button
-          className="cta-button"
-          onClick={handleStart}
-          disabled={loading || !profileId}
-        >
-          {loading ? (
-            <>
-              <span className="material-symbols-outlined animate-spin">progress_activity</span>
-              Preparing interview...
-            </>
-          ) : (
-            <>
-              Enter Interview Room
-              <span className="material-symbols-outlined cta-arrow">arrow_forward</span>
-            </>
-          )}
-        </button>
+        {/* Sticky Pre-Flight Launch Dock */}
+        <div className="preflight-dock">
+          <div className="preflight-dock-info">
+            <div className="preflight-dock-label">Ready to Enter Panel Room</div>
+            <div className="preflight-dock-value">
+              {personas.find((p) => p.key === persona)?.name || "Selected Panel"}
+              {skillTier?.tier_label ? ` · ${skillTier.tier_label}` : ""}
+            </div>
+          </div>
+          <button
+            className="cta-button"
+            onClick={handleStart}
+            disabled={loading || !profileId}
+            style={{ margin: 0 }}
+          >
+            {loading ? (
+              <>
+                <span className="material-symbols-outlined animate-spin">progress_activity</span>
+                Preparing interview...
+              </>
+            ) : (
+              <>
+                Enter Interview Room
+                <span className="material-symbols-outlined cta-arrow">arrow_forward</span>
+              </>
+            )}
+          </button>
+        </div>
       </main>
 
       <style jsx>{`
@@ -345,44 +355,63 @@ function SetupContent() {
         .page-header {
           position: relative;
           text-align: center;
-          margin-bottom: 3rem;
-          padding: 2.5rem 2rem;
+          margin-bottom: 2rem;
+          padding: 2rem 2rem;
           border-radius: var(--radius-xl);
-          background: color-mix(in srgb, var(--on-surface) 3%, transparent);
-          backdrop-filter: blur(24px);
-          -webkit-backdrop-filter: blur(24px);
+          background: var(--surface);
           border: var(--border-subtle);
-          box-shadow: var(--shadow-md);
-        }
-
-        .step-label {
-          font-family: var(--font-sans);
-          font-size: var(--text-label-caps);
-          font-weight: 600;
-          color: var(--outline);
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
-          margin-bottom: 1rem;
-          display: block;
+          box-shadow: var(--shadow-sm);
         }
 
         .page-title {
           font-family: var(--font-display);
-          font-size: 3.5rem;
+          font-size: clamp(2rem, 3.4vw, 2.85rem);
           font-weight: 600;
           color: var(--on-background);
-          letter-spacing: -0.02em;
-          line-height: 1.1;
-          margin-bottom: 1rem;
+          letter-spacing: -0.025em;
+          line-height: 1.12;
+          margin-bottom: 0.75rem;
         }
 
         .page-subtitle {
           font-family: var(--font-sans);
-          font-size: var(--text-body-lg);
-          line-height: 28px;
+          font-size: 0.98rem;
+          line-height: 1.6;
           color: var(--on-surface-variant);
-          max-width: 640px;
+          max-width: 60ch;
           margin: 0 auto;
+        }
+
+        .preflight-dock {
+          position: sticky;
+          bottom: 1.25rem;
+          z-index: 30;
+          margin-top: 2rem;
+          padding: 1rem 1.4rem;
+          border-radius: 18px;
+          background: color-mix(in srgb, var(--background) 88%, var(--primary) 12%);
+          backdrop-filter: blur(14px);
+          -webkit-backdrop-filter: blur(14px);
+          border: 1px solid color-mix(in srgb, var(--primary) 32%, var(--outline-variant));
+          box-shadow: var(--shadow-lg);
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 1rem;
+          flex-wrap: wrap;
+        }
+
+        .preflight-dock-label {
+          font-size: 0.78rem;
+          font-weight: 600;
+          color: var(--on-surface-variant);
+        }
+
+        .preflight-dock-value {
+          font-family: var(--font-display);
+          font-size: 1.1rem;
+          font-weight: 600;
+          color: var(--on-surface);
         }
 
         /* Profile Summary */

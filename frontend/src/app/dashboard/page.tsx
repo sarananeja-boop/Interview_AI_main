@@ -7,12 +7,23 @@ import ActivityCalendar from "@/app/components/ActivityCalendar";
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { isAuthenticated, getUser, listProfiles, uploadResume, listInterviewHistory, deleteProfile } from "@/lib/api";
+import {
+  deleteProfile,
+  getActivePersonaId,
+  getDrillsOverview,
+  getUser,
+  isAuthenticated,
+  listInterviewHistory,
+  listProfiles,
+  setActivePersonaId,
+  uploadResume,
+} from "@/lib/api";
 import { formatPersonaLabel } from "@/lib/constants";
 
 interface Profile {
   id: string;
   resume_filename: string;
+  persona_name?: string;
   name: string;
   created_at: string;
 }
@@ -31,7 +42,10 @@ export default function DashboardPage() {
   const [user, setUser] = useState<{ name: string; email: string } | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [recentInterviews, setRecentInterviews] = useState<InterviewRecord[]>([]);
+  const [allCompletedCount, setAllCompletedCount] = useState(0);
   const [activityData, setActivityData] = useState<Record<string, number>>({});
+  const [skillState, setSkillState] = useState<any | null>(null);
+  const [showUploadDrawer, setShowUploadDrawer] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [dragActive, setDragActive] = useState(false);
@@ -39,8 +53,14 @@ export default function DashboardPage() {
 
   const loadProfiles = useCallback(async () => {
     try {
-      const data = await listProfiles();
-      setProfiles(data);
+      const data: Profile[] = await listProfiles();
+      setProfiles(data || []);
+      const activeId = getActivePersonaId() || data?.[0]?.id;
+      if (activeId) {
+        getDrillsOverview(activeId)
+          .then((ov) => setSkillState(ov?.skill_state || null))
+          .catch(() => {});
+      }
     } catch {
       /* ignore */
     }
@@ -48,14 +68,15 @@ export default function DashboardPage() {
 
   const loadRecentInterviews = useCallback(async () => {
     try {
-      const data = await listInterviewHistory();
-      setRecentInterviews(data.slice(0, 3));
-      
+      const data: InterviewRecord[] = await listInterviewHistory();
+      setRecentInterviews(data.slice(0, 4));
+      setAllCompletedCount(data.filter((i) => i.status === "completed").length);
+
       const counts: Record<string, number> = {};
       data.forEach((interview: InterviewRecord) => {
         if (interview.started_at) {
           const date = new Date(interview.started_at);
-          const dateStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+          const dateStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
           counts[dateStr] = (counts[dateStr] || 0) + 1;
         }
       });
@@ -71,16 +92,20 @@ export default function DashboardPage() {
       return;
     }
     setUser(getUser());
-    loadProfiles();
-    loadRecentInterviews();
+    void loadProfiles();
+    void loadRecentInterviews();
   }, [router, loadProfiles, loadRecentInterviews]);
 
   const handleFileUpload = async (file: File) => {
     setUploadError("");
     setUploading(true);
     try {
-      await uploadResume(file);
+      const created = await uploadResume(file);
+      if (created?.id) {
+        setActivePersonaId(created.id);
+      }
       await loadProfiles();
+      setShowUploadDrawer(false);
     } catch (err: unknown) {
       setUploadError(err instanceof Error ? err.message : "Upload failed");
     } finally {
@@ -102,241 +127,376 @@ export default function DashboardPage() {
     e.preventDefault();
     setDragActive(false);
     const file = e.dataTransfer.files[0];
-    if (file) handleFileUpload(file);
+    if (file) void handleFileUpload(file);
   };
 
   const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) handleFileUpload(file);
+    if (file) void handleFileUpload(file);
   };
 
   if (!user) return null;
 
-  const completedCount = recentInterviews.filter(i => i.status === "completed").length;
+  const firstName = user.name?.split(" ")[0] || "Candidate";
+  const hasProfiles = profiles.length > 0;
+  const activeProfileId = getActivePersonaId() || profiles[0]?.id;
+  const activeProfile = profiles.find((p) => p.id === activeProfileId) || profiles[0];
+  const unredeemedCount = (skillState?.unresolved_weaknesses || []).length;
 
   return (
     <div className="dashboard-layout">
-      {/* ── Sidebar ── */}
       <AppSidebar activePage="dashboard" user={user} />
 
-      {/* ── Main Content ── */}
       <main className="main-content">
         <header className="page-header">
           <div>
             <h1 className="page-title">
-              Welcome back, <span className="name-highlight">{user.name?.split(" ")[0]}</span>
+              Welcome back, <span className="name-highlight">{firstName}</span>
             </h1>
-            <p className="page-subtitle">Upload your resume and start a mock interview</p>
+            <p className="page-subtitle">
+              {hasProfiles
+                ? "Your personal IIM prep desk — pick up your next mock, spin an extempore, or sharpen your weak answers."
+                : "Upload your resume once to unlock personalized panel grilling, adaptive drills, and real-time coaching."}
+            </p>
           </div>
           <div className="header-actions">
-            <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-              <ThemeToggle />
+            {hasProfiles && (
               <button
-                className="settings-top-btn"
-                onClick={() => setIsSettingsOpen(true)}
-                title="Control Center Settings"
+                type="button"
+                className="btn btn-secondary upload-toggle-btn"
+                onClick={() => setShowUploadDrawer((v) => !v)}
               >
-                <span className="material-symbols-outlined" style={{ fontSize: 24 }}>settings</span>
+                <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
+                  {showUploadDrawer ? "close" : "upload_file"}
+                </span>
+                {showUploadDrawer ? "Close Upload" : "Upload Resume"}
               </button>
-            </div>
+            )}
+            <ThemeToggle />
+            <button
+              type="button"
+              className="settings-top-btn"
+              onClick={() => setIsSettingsOpen(true)}
+              title="Control Center Settings"
+              aria-label="Open settings"
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: 22 }}>
+                settings
+              </span>
+            </button>
           </div>
         </header>
 
-
-
-        {/* ── Upload Zone ── */}
-        <div className="section-card">
-          <h2 className="section-title">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>upload_file</span>
-            Upload Resume
-          </h2>
-
-          <div
-            className={`upload-zone ${dragActive ? "upload-zone-active" : ""} ${uploading ? "upload-zone-uploading" : ""}`}
-            onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={handleDrop}
-          >
-            {uploading ? (
-              <div className="upload-loading">
-                <div className="spinner" />
-                <p>Parsing your resume with AI...</p>
-                <p className="upload-hint">This may take 15-30 seconds</p>
+        {/* ── Returning Student Readiness Hero ── */}
+        {hasProfiles && (
+          <section className="readiness-hero">
+            <div className="readiness-left">
+              <div className="readiness-meta-row">
+                <span className="tier-pill">
+                  <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                    military_tech
+                  </span>
+                  {skillState?.tier_label || "Tier 1 · Baseline"}
+                </span>
+                <span className="readiness-dot-sep">
+                  {activeProfile?.persona_name || activeProfile?.name || "Active Persona"}
+                </span>
               </div>
-            ) : (
-              <>
-                <div style={{ fontSize: "2.5rem", marginBottom: "0.75rem" }}>
-                  <span className="material-symbols-outlined" style={{ fontSize: 48, color: "var(--primary)" }}>cloud_upload</span>
-                </div>
-                <p style={{ fontWeight: 500, color: "var(--on-surface)" }}>Drop your resume here or click to upload</p>
-                <p className="upload-hint">
-                  PDF, DOCX, or TXT — max 10MB
-                </p>
-                <input
-                  type="file"
-                  accept=".pdf,.docx,.txt"
-                  onChange={handleFileInput}
-                  className="upload-input"
-                  id="resume-upload"
-                />
-                <label htmlFor="resume-upload" className="upload-btn">
-                  Choose File
-                </label>
-              </>
-            )}
-          </div>
+              <h2 className="readiness-heading">
+                Ready for your next panel room?
+              </h2>
+              <p className="readiness-sub">
+                {unredeemedCount > 0
+                  ? `You have ${unredeemedCount} flagged answer${unredeemedCount > 1 ? "s" : ""} queued for redemption and ${allCompletedCount} completed mock${allCompletedCount !== 1 ? "s" : ""}.`
+                  : `${allCompletedCount} mock interview${allCompletedCount !== 1 ? "s" : ""} logged so far. Warm up with a 5-minute drill or jump straight into a full simulated panel.`}
+              </p>
+              <div className="readiness-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() =>
+                    router.push(
+                      activeProfile ? `/interview/setup?profile=${activeProfile.id}` : "/interview/setup"
+                    )
+                  }
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 19 }}>
+                    play_arrow
+                  </span>
+                  Start Mock Interview
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => router.push("/dashboard/practice")}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 19 }}>
+                    casino
+                  </span>
+                  Open Practice Arena
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => router.push("/dashboard/news")}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
+                    newspaper
+                  </span>
+                  Today&apos;s Brief
+                </button>
+              </div>
+            </div>
 
-          {uploadError && (
-            <div className="error-msg">{uploadError}</div>
-          )}
-        </div>
+            <div className="readiness-stats">
+              <div className="mini-stat">
+                <span className="mini-stat-label">Completed Mocks</span>
+                <span className="mini-stat-value">{allCompletedCount}</span>
+              </div>
+              <div className="mini-stat">
+                <span className="mini-stat-label">Active Personas</span>
+                <span className="mini-stat-value">{profiles.length}</span>
+              </div>
+              <div className="mini-stat">
+                <span className="mini-stat-label">Redemptions Queued</span>
+                <span className="mini-stat-value">{unredeemedCount}</span>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ── Upload Zone (Expanded automatically for first-time users, collapsible drawer for returning users) ── */}
+        {(!hasProfiles || showUploadDrawer) && (
+          <section className="section-card">
+            <h2 className="section-title">
+              <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+                upload_file
+              </span>
+              {hasProfiles ? "Upload Another Resume Persona" : "Upload Your Resume to Begin"}
+            </h2>
+
+            <div
+              className={`upload-zone ${dragActive ? "upload-zone-active" : ""} ${uploading ? "upload-zone-uploading" : ""}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={handleDrop}
+            >
+              {uploading ? (
+                <div className="upload-loading">
+                  <div className="spinner" />
+                  <p style={{ fontWeight: 600 }}>Parsing your resume with AI...</p>
+                  <p className="upload-hint">This usually takes 15–30 seconds</p>
+                </div>
+              ) : (
+                <>
+                  <div style={{ marginBottom: "0.75rem" }}>
+                    <span className="material-symbols-outlined" style={{ fontSize: 44, color: "var(--primary)" }}>
+                      cloud_upload
+                    </span>
+                  </div>
+                  <p style={{ fontWeight: 600, color: "var(--on-surface)" }}>
+                    Drop your resume here or click to browse
+                  </p>
+                  <p className="upload-hint">
+                    PDF, DOCX, or TXT — max 10MB · Encrypted privately in your account
+                  </p>
+                  <input
+                    type="file"
+                    accept=".pdf,.docx,.txt"
+                    onChange={handleFileInput}
+                    className="upload-input"
+                    id="resume-upload"
+                  />
+                  <label htmlFor="resume-upload" className="upload-btn">
+                    Choose File
+                  </label>
+                </>
+              )}
+            </div>
+
+            {uploadError && <div className="error-msg">{uploadError}</div>}
+          </section>
+        )}
 
         {/* ── Activity Calendar ── */}
-        <div className="section-card">
+        <section className="section-card">
           <h2 className="section-title">
-            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>calendar_month</span>
+            <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+              calendar_month
+            </span>
             Practice Consistency
           </h2>
           <ActivityCalendar data={activityData} weeks={52} />
+        </section>
+
+        {/* ── Bottom Two-Column Desk: Personas + Recent Activity ── */}
+        <div className="desk-grid">
+          {profiles.length > 0 && (
+            <section className="section-card">
+              <div className="section-title-row">
+                <h2 className="section-title">
+                  <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+                    folder_open
+                  </span>
+                  Your Personas
+                </h2>
+                <Link href="/dashboard/personas" className="view-all-link">
+                  Manage All
+                  <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                    arrow_forward
+                  </span>
+                </Link>
+              </div>
+              <div className="profiles-list">
+                {profiles.map((p) => (
+                  <div key={p.id} className="profile-card">
+                    <div className="profile-icon">
+                      <span className="material-symbols-outlined" style={{ fontSize: 20, color: "var(--primary)" }}>
+                        person
+                      </span>
+                    </div>
+                    <div className="profile-info">
+                      <div className="profile-name">
+                        {p.persona_name || p.name || "Unnamed Profile"}
+                      </div>
+                      <div className="profile-meta">
+                        {p.resume_filename} · {new Date(p.created_at).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <div className="profile-actions">
+                      <button
+                        type="button"
+                        className="start-interview-btn"
+                        onClick={() => router.push(`/interview/setup?profile=${p.id}`)}
+                      >
+                        <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                          play_arrow
+                        </span>
+                        Interview
+                      </button>
+                      <button
+                        type="button"
+                        className="delete-icon-btn"
+                        onClick={() => handleDeleteProfile(p.id)}
+                        title="Delete Persona"
+                        aria-label="Delete persona"
+                      >
+                        <span className="material-symbols-outlined" style={{ fontSize: 17 }}>
+                          delete
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {recentInterviews.length > 0 && (
+            <section className="section-card">
+              <div className="section-title-row">
+                <h2 className="section-title">
+                  <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+                    schedule
+                  </span>
+                  Recent Interviews
+                </h2>
+                <Link href="/dashboard/history" className="view-all-link">
+                  View History
+                  <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                    arrow_forward
+                  </span>
+                </Link>
+              </div>
+              <div className="recent-list">
+                {recentInterviews.map((interview) => (
+                  <div key={interview.id} className="recent-item">
+                    <div
+                      className={`recent-score ${interview.status === "completed" ? "score-completed" : "score-pending"}`}
+                    >
+                      {interview.status === "completed" && interview.overall_score != null
+                        ? interview.overall_score.toFixed(1)
+                        : "—"}
+                    </div>
+                    <div className="recent-info">
+                      <div className="recent-title">
+                        {formatPersonaLabel(interview.persona, true)}
+                      </div>
+                      <div className="recent-meta">
+                        {new Date(interview.started_at).toLocaleDateString(undefined, {
+                          month: "short",
+                          day: "numeric",
+                        })}
+                        {" · "}
+                        {interview.status === "completed" ? "Completed" : "In Progress"}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="recent-action-btn"
+                      onClick={() =>
+                        router.push(
+                          interview.status === "completed"
+                            ? `/interview/review?id=${interview.id}`
+                            : `/interview/live?id=${interview.id}`
+                        )
+                      }
+                      aria-label={interview.status === "completed" ? "View evaluation report" : "Resume interview"}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
+                        {interview.status === "completed" ? "visibility" : "play_arrow"}
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
-
-        {/* ── Profiles List ── */}
-        {profiles.length > 0 && (
-          <div className="section-card">
-            <h2 className="section-title">
-              <span className="material-symbols-outlined" style={{ fontSize: 20 }}>folder_open</span>
-              Your Profiles
-            </h2>
-            <div className="profiles-list">
-              {profiles.map((p) => (
-                <div key={p.id} className="profile-card">
-                  <div className="profile-icon">
-                    <span className="material-symbols-outlined" style={{ fontSize: 20, color: "var(--primary)" }}>person</span>
-                  </div>
-                  <div className="profile-info">
-                    <div className="profile-name">{p.name || "Unnamed Profile"}</div>
-                    <div className="profile-meta">
-                      {p.resume_filename} • {new Date(p.created_at).toLocaleDateString()}
-                    </div>
-                  </div>
-                  <div className="profile-actions" style={{ display: 'flex', gap: '0.5rem' }}>
-                    <button
-                      className="delete-profile-btn"
-                      onClick={() => handleDeleteProfile(p.id)}
-                      style={{ background: 'transparent', border: '1px solid var(--error)', color: 'var(--error)', borderRadius: 'var(--radius-full)', padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '0.25rem', cursor: 'pointer', transition: 'all 0.2s' }}
-                      onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--error)'; e.currentTarget.style.color = 'var(--on-error)' }}
-                      onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--error)' }}
-                    >
-                      <span className="material-symbols-outlined" style={{ fontSize: 16 }}>delete</span>
-                      Delete
-                    </button>
-                    <button
-                      className="start-interview-btn"
-                      onClick={() => router.push(`/interview/setup?profile=${p.id}`)}
-                    >
-                      <span className="material-symbols-outlined" style={{ fontSize: 16 }}>play_arrow</span>
-                      Start Interview
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* ── Recent Activity ── */}
-        {recentInterviews.length > 0 && (
-          <div className="section-card">
-            <div className="section-title-row">
-              <h2 className="section-title">
-                <span className="material-symbols-outlined" style={{ fontSize: 20 }}>schedule</span>
-                Recent Activity
-              </h2>
-              <Link href="/dashboard/history" className="view-all-link">
-                View All
-                <span className="material-symbols-outlined" style={{ fontSize: 16 }}>arrow_forward</span>
-              </Link>
-            </div>
-            <div className="recent-list">
-              {recentInterviews.map((interview) => (
-                <div key={interview.id} className="recent-item">
-                  <div className={`recent-score ${interview.status === "completed" ? "score-completed" : "score-pending"}`}>
-                    {interview.status === "completed" && interview.overall_score != null
-                      ? interview.overall_score.toFixed(1)
-                      : "—"}
-                  </div>
-                  <div className="recent-info">
-                    <div className="recent-title">
-                      {formatPersonaLabel(interview.persona, true)}
-                    </div>
-                    <div className="recent-meta">
-                      {new Date(interview.started_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                      {" • "}
-                      {interview.status === "completed" ? "Completed" : "In Progress"}
-                    </div>
-                  </div>
-                  <button
-                    className="recent-action-btn"
-                    onClick={() => router.push(
-                      interview.status === "completed"
-                        ? `/interview/review?id=${interview.id}`
-                        : `/interview/live?id=${interview.id}`
-                    )}
-                  >
-                    <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
-                      {interview.status === "completed" ? "visibility" : "play_arrow"}
-                    </span>
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
       </main>
 
       <style jsx>{`
-        /* ═══════════════════════════════════
-           Layout
-           ═══════════════════════════════════ */
         .dashboard-layout {
           display: flex;
           min-height: 100vh;
           background-color: var(--background);
           background-image:
-            radial-gradient(at 0% 0%, rgba(21, 69, 57, 0.03) 0px, transparent 50%),
-            radial-gradient(at 100% 100%, rgba(21, 69, 57, 0.04) 0px, transparent 50%);
+            radial-gradient(at 0% 0%, color-mix(in srgb, var(--primary) 6%, transparent) 0px, transparent 50%),
+            radial-gradient(at 100% 100%, color-mix(in srgb, var(--primary) 7%, transparent) 0px, transparent 52%);
           background-attachment: fixed;
           width: 100vw;
           min-width: 100vw;
           overflow-x: hidden;
         }
 
-        /* ═══════════════════════════════════
-           Main Content
-           ═══════════════════════════════════ */
         .main-content {
           margin-left: var(--sidebar-width, 260px);
-          padding: 2.5rem 4rem 4rem 3rem;
+          padding: 2.25rem 3.5rem 4.5rem;
           width: calc(100vw - 260px);
+          display: flex;
+          flex-direction: column;
+          gap: 1.5rem;
         }
 
-        /* ── Page Header ── */
         .page-header {
           display: flex;
           justify-content: space-between;
-          align-items: flex-start;
-          margin-bottom: 2rem;
-          animation: fadeIn 0.5s ease-out both;
+          align-items: flex-end;
+          gap: 1rem;
+          flex-wrap: wrap;
         }
 
         .page-title {
           font-family: var(--font-display);
-          font-size: 2rem;
+          font-size: clamp(1.85rem, 2.5vw, 2.3rem);
           font-weight: 600;
           letter-spacing: -0.025em;
           color: var(--on-background);
-          line-height: 1.2;
-          margin-bottom: 0.25rem;
+          line-height: 1.15;
+          margin-bottom: 0.3rem;
         }
 
         .name-highlight {
@@ -344,118 +504,200 @@ export default function DashboardPage() {
         }
 
         .page-subtitle {
-          font-size: 0.95rem;
-          color: var(--outline);
-          font-weight: 400;
+          font-size: 0.94rem;
+          color: var(--on-surface-variant);
+          max-width: 64ch;
         }
 
         .header-actions {
           display: flex;
-          gap: 1rem;
+          gap: 0.65rem;
           align-items: center;
+        }
+
+        .upload-toggle-btn {
+          padding: 0.55rem 1rem;
+          font-size: 0.84rem;
         }
 
         .settings-top-btn {
           display: flex;
           align-items: center;
           justify-content: center;
-          width: 44px;
-          height: 44px;
+          width: 42px;
+          height: 42px;
           border-radius: 50%;
-          border: 1px solid var(--border-subtle);
+          border: var(--border-subtle);
           background: var(--surface);
           color: var(--on-surface-variant);
           cursor: pointer;
-          transition: all 0.2s ease;
-          box-shadow: var(--shadow-sm);
+          transition: transform 150ms var(--ease-out), color 150ms ease, border-color 150ms ease;
         }
 
-        .settings-top-btn:hover {
-          background: var(--surface-variant);
-          color: var(--on-surface);
-          transform: translateY(-2px);
+        .settings-top-btn:active {
+          transform: scale(0.95);
+        }
+
+        /* ── Returning Student Readiness Hero ── */
+        .readiness-hero {
+          display: grid;
+          grid-template-columns: minmax(0, 1.5fr) minmax(240px, 0.85fr);
+          gap: 1.5rem;
+          padding: 1.85rem 2rem;
+          border-radius: 20px;
+          background:
+            radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--primary) 14%, transparent), transparent 55%),
+            var(--surface);
+          border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--outline-variant));
           box-shadow: var(--shadow-md);
+          align-items: center;
         }
 
+        .readiness-meta-row {
+          display: flex;
+          align-items: center;
+          gap: 0.7rem;
+          flex-wrap: wrap;
+          margin-bottom: 0.7rem;
+        }
 
+        .tier-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.38rem;
+          padding: 0.32rem 0.85rem;
+          border-radius: 999px;
+          background: var(--primary-fixed);
+          color: var(--on-primary-fixed);
+          font-size: 0.78rem;
+          font-weight: 700;
+        }
+
+        .readiness-dot-sep {
+          font-size: 0.84rem;
+          font-weight: 600;
+          color: var(--on-surface-variant);
+        }
+
+        .readiness-heading {
+          font-family: var(--font-display);
+          font-size: clamp(1.35rem, 2.1vw, 1.7rem);
+          font-weight: 600;
+          letter-spacing: -0.02em;
+          color: var(--on-surface);
+          margin-bottom: 0.4rem;
+        }
+
+        .readiness-sub {
+          font-size: 0.92rem;
+          color: var(--on-surface-variant);
+          line-height: 1.55;
+          margin-bottom: 1.2rem;
+          max-width: 58ch;
+        }
+
+        .readiness-actions {
+          display: flex;
+          gap: 0.7rem;
+          flex-wrap: wrap;
+          align-items: center;
+        }
+
+        .readiness-stats {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 0.75rem;
+        }
+
+        .mini-stat {
+          padding: 1rem 0.9rem;
+          border-radius: 14px;
+          background: var(--surface-container-low);
+          border: var(--border-subtle);
+          display: flex;
+          flex-direction: column;
+          gap: 0.25rem;
+        }
+
+        .mini-stat-label {
+          font-size: 0.74rem;
+          color: var(--on-surface-variant);
+          font-weight: 600;
+        }
+
+        .mini-stat-value {
+          font-family: var(--font-display);
+          font-size: 1.65rem;
+          font-weight: 600;
+          color: var(--primary);
+          font-variant-numeric: tabular-nums;
+          line-height: 1.1;
+        }
 
         /* ── Section Cards ── */
         .section-card {
-          background: color-mix(in srgb, var(--on-surface) 5%, transparent);
-          backdrop-filter: blur(16px);
-          -webkit-backdrop-filter: blur(16px);
-          border: 1px solid color-mix(in srgb, var(--on-surface) 10%, transparent);
-          border-radius: 16px;
-          padding: 1.75rem;
-          margin-bottom: 1.5rem;
-          animation: slideUp 0.6s ease-out both;
-          box-shadow: var(--shadow-md);
-          transition: all var(--transition-base);
-        }
-        
-        .section-card:hover {
-          border-color: rgba(255, 255, 255, 0.1);
-          box-shadow: var(--shadow-lg);
+          background: var(--surface);
+          border: var(--border-subtle);
+          border-radius: 18px;
+          padding: 1.6rem 1.75rem;
+          box-shadow: var(--shadow-sm);
         }
 
-        .section-card:nth-child(3) { animation-delay: 0.15s; }
-        .section-card:nth-child(4) { animation-delay: 0.2s; }
-        .section-card:nth-child(5) { animation-delay: 0.25s; }
+        .desk-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 1.35rem;
+          align-items: start;
+        }
 
         .section-title {
           display: flex;
           align-items: center;
           gap: 0.5rem;
           font-family: var(--font-display);
-          font-size: 1.1rem;
+          font-size: 1.15rem;
           font-weight: 600;
           color: var(--on-background);
-          margin-bottom: 1.25rem;
+          margin-bottom: 1.15rem;
         }
 
         .section-title-row {
           display: flex;
           justify-content: space-between;
           align-items: center;
+          margin-bottom: 1.15rem;
+        }
+
+        .section-title-row .section-title {
+          margin-bottom: 0;
         }
 
         .view-all-link {
-          display: flex;
+          display: inline-flex;
           align-items: center;
           gap: 0.25rem;
-          font-size: 0.8rem;
-          font-weight: 500;
+          font-size: 0.82rem;
+          font-weight: 600;
           color: var(--primary);
           text-decoration: none;
-          transition: all 0.15s ease;
-        }
-
-        .view-all-link:hover {
-          color: var(--primary-container);
         }
 
         /* ── Upload Zone ── */
         .upload-zone {
-          border: 2px dashed color-mix(in srgb, var(--on-surface) 15%, transparent);
-          border-radius: 12px;
-          padding: 2.5rem;
+          border: 1.5px dashed var(--outline-variant);
+          border-radius: 14px;
+          padding: 2.2rem 1.5rem;
           text-align: center;
-          transition: all 0.2s ease;
+          transition: border-color 180ms ease, background-color 180ms ease;
           cursor: pointer;
           position: relative;
-          background: color-mix(in srgb, var(--on-surface) 2%, transparent);
+          background: var(--surface-container-low);
         }
 
         .upload-zone:hover,
         .upload-zone-active {
           border-color: var(--primary);
-          background: rgba(21, 69, 57, 0.04);
-        }
-
-        .upload-zone-uploading {
-          border-color: var(--primary);
-          background: rgba(21, 69, 57, 0.03);
-          cursor: wait;
+          background: color-mix(in srgb, var(--primary) 6%, var(--surface-container-low));
         }
 
         .upload-input {
@@ -473,187 +715,179 @@ export default function DashboardPage() {
         }
 
         .upload-hint {
-          font-size: 0.8rem;
-          color: var(--outline);
+          font-size: 0.82rem;
+          color: var(--on-surface-variant);
           margin-top: 0.25rem;
         }
 
         .upload-btn {
           display: inline-flex;
           align-items: center;
-          gap: 0.375rem;
           padding: 0.6rem 1.25rem;
           background: var(--primary);
           color: var(--on-primary);
-          border: none;
-          border-radius: 8px;
-          font-family: var(--font-sans);
-          font-size: 0.85rem;
-          font-weight: 500;
+          border-radius: 9px;
+          font-size: 0.86rem;
+          font-weight: 600;
           cursor: pointer;
-          transition: all 0.15s ease;
           margin-top: 1rem;
         }
 
-        .upload-btn:hover {
-          background: var(--primary-container);
-        }
-
         .spinner {
-          width: 32px;
-          height: 32px;
-          border: 3px solid rgba(21, 69, 57, 0.12);
+          width: 30px;
+          height: 30px;
+          border: 3px solid color-mix(in srgb, var(--primary) 20%, transparent);
           border-top-color: var(--primary);
           border-radius: 50%;
           animation: spin 0.8s linear infinite;
         }
 
         @keyframes spin {
-          to { transform: rotate(360deg); }
+          to {
+            transform: rotate(360deg);
+          }
         }
 
         .error-msg {
           margin-top: 0.75rem;
-          padding: 0.625rem 1rem;
-          background: rgba(239, 68, 68, 0.06);
-          border: 1px solid rgba(239, 68, 68, 0.15);
-          border-radius: 8px;
+          padding: 0.65rem 1rem;
+          background: color-mix(in srgb, var(--error) 8%, var(--surface-container-low));
+          border: 1px solid color-mix(in srgb, var(--error) 35%, transparent);
+          border-radius: 10px;
           color: var(--error);
-          font-size: 0.85rem;
+          font-size: 0.86rem;
           font-weight: 500;
         }
 
-        /* ── Profiles ── */
-        .profiles-list {
+        /* ── Profiles & Recent Activity ── */
+        .profiles-list,
+        .recent-list {
           display: flex;
           flex-direction: column;
-          gap: 0.625rem;
+          gap: 0.65rem;
         }
 
-        .profile-card {
+        .profile-card,
+        .recent-item {
           display: flex;
           align-items: center;
-          gap: 1rem;
-          padding: 1rem 1.25rem;
-          border: 1px solid color-mix(in srgb, var(--on-surface) 10%, transparent);
-          border-radius: 10px;
-          transition: all 0.15s ease;
+          gap: 0.9rem;
+          padding: 0.9rem 1rem;
+          border: var(--border-subtle);
+          border-radius: 12px;
+          background: var(--surface-container-low);
+          transition: border-color 160ms ease, transform 160ms var(--ease-out);
         }
 
-        .profile-card:hover {
-          border-color: color-mix(in srgb, var(--on-surface) 20%, transparent);
-          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-          background: color-mix(in srgb, var(--on-surface) 2%, transparent);
+        .profile-card:hover,
+        .recent-item:hover {
+          border-color: color-mix(in srgb, var(--primary) 40%, var(--outline-variant));
         }
 
         .profile-icon {
           width: 40px;
           height: 40px;
           border-radius: 10px;
-          background: rgba(21, 69, 57, 0.06);
+          background: color-mix(in srgb, var(--primary) 12%, var(--surface));
           display: flex;
           align-items: center;
           justify-content: center;
           flex-shrink: 0;
         }
 
-        .profile-info {
+        .profile-info,
+        .recent-info {
           flex: 1;
           min-width: 0;
         }
 
-        .profile-name {
-          font-size: 0.95rem;
+        .profile-name,
+        .recent-title {
+          font-size: 0.94rem;
           font-weight: 600;
           color: var(--on-surface);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
 
-        .profile-meta {
-          font-size: 0.75rem;
-          color: var(--outline);
+        .profile-meta,
+        .recent-meta {
+          font-size: 0.78rem;
+          color: var(--on-surface-variant);
           margin-top: 2px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
+        .profile-actions {
+          display: flex;
+          gap: 0.45rem;
+          align-items: center;
         }
 
         .start-interview-btn {
           display: inline-flex;
           align-items: center;
           gap: 0.3rem;
-          padding: 0.5rem 1rem;
-          background: rgba(21, 69, 57, 0.08);
+          padding: 0.45rem 0.85rem;
+          background: color-mix(in srgb, var(--primary) 14%, var(--surface));
           color: var(--primary);
-          border: none;
+          border: 1px solid color-mix(in srgb, var(--primary) 28%, transparent);
           border-radius: 8px;
           font-family: var(--font-sans);
           font-size: 0.8rem;
           font-weight: 600;
           cursor: pointer;
-          transition: all 0.15s ease;
+          transition: transform 140ms var(--ease-out), background-color 150ms ease;
           white-space: nowrap;
         }
 
-        .start-interview-btn:hover {
-          background: rgba(21, 69, 57, 0.14);
+        .start-interview-btn:active {
+          transform: scale(0.96);
         }
 
-        /* ── Recent Activity ── */
-        .recent-list {
-          display: flex;
-          flex-direction: column;
-          gap: 0.5rem;
-        }
-
-        .recent-item {
-          display: flex;
-          align-items: center;
-          gap: 1rem;
-          padding: 0.875rem 1rem;
-          border: 1px solid var(--border-subtle);
-          border-radius: 10px;
-          transition: all 0.15s ease;
-        }
-
-        .recent-item:hover {
-          border-color: rgba(0, 0, 0, 0.1);
-          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
-        }
-
-        .recent-score {
-          width: 40px;
-          height: 40px;
-          border-radius: 50%;
+        .delete-icon-btn {
+          width: 34px;
+          height: 34px;
+          border-radius: 8px;
+          border: var(--border-subtle);
+          background: transparent;
+          color: var(--on-surface-variant);
           display: flex;
           align-items: center;
           justify-content: center;
-          font-size: 0.85rem;
+          cursor: pointer;
+          transition: color 150ms ease, border-color 150ms ease;
+        }
+
+        .delete-icon-btn:hover {
+          color: var(--error);
+          border-color: color-mix(in srgb, var(--error) 45%, transparent);
+        }
+
+        .recent-score {
+          width: 42px;
+          height: 42px;
+          border-radius: 11px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 0.9rem;
           font-weight: 700;
+          font-variant-numeric: tabular-nums;
           flex-shrink: 0;
         }
 
         .score-completed {
-          background: rgba(21, 69, 57, 0.08);
+          background: color-mix(in srgb, var(--primary) 15%, var(--surface));
           color: var(--primary);
         }
 
         .score-pending {
-          background: rgba(245, 158, 11, 0.1);
-          color: #d97706;
-        }
-
-        .recent-info {
-          flex: 1;
-          min-width: 0;
-        }
-
-        .recent-title {
-          font-size: 0.9rem;
-          font-weight: 600;
-          color: var(--on-surface);
-        }
-
-        .recent-meta {
-          font-size: 0.73rem;
-          color: var(--outline);
-          margin-top: 2px;
+          background: color-mix(in srgb, var(--accent-warning) 15%, var(--surface));
+          color: var(--accent-warning);
         }
 
         .recent-action-btn {
@@ -662,69 +896,29 @@ export default function DashboardPage() {
           justify-content: center;
           width: 36px;
           height: 36px;
-          border-radius: 8px;
-          border: 1px solid var(--border-subtle);
+          border-radius: 9px;
+          border: var(--border-subtle);
           background: var(--surface);
           color: var(--primary);
           cursor: pointer;
-          transition: all 0.15s ease;
           flex-shrink: 0;
+          transition: transform 140ms var(--ease-out), border-color 150ms ease;
         }
 
-        .recent-action-btn:hover {
-          background: rgba(21, 69, 57, 0.06);
-          border-color: rgba(21, 69, 57, 0.15);
+        .recent-action-btn:active {
+          transform: scale(0.95);
         }
 
-        /* ═══════════════════════════════════
-           Animations
-           ═══════════════════════════════════ */
-        @keyframes fadeIn {
-          from { opacity: 0; transform: translateY(8px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-
-        @keyframes slideUp {
-          from { opacity: 0; transform: translateY(16px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-
-        /* ═══════════════════════════════════
-           Responsive — Mobile
-           ═══════════════════════════════════ */
-        @media (max-width: 768px) {
-          .sidebar {
-            display: none;
-          }
-
+        @media (max-width: 980px) {
           .main-content {
             margin-left: 0;
-            padding: 1.5rem 1.25rem 3rem;
+            padding: 1.5rem 1.25rem 3.5rem;
             width: 100vw;
           }
 
-          .page-header {
-            flex-direction: column;
-            gap: 1rem;
-          }
-
-          .page-title {
-            font-size: 1.5rem;
-          }
-
-          .stats-row {
-            flex-direction: column;
-          }
-
-          .profile-card {
-            flex-direction: column;
-            align-items: flex-start;
-            gap: 0.75rem;
-          }
-
-          .start-interview-btn {
-            width: 100%;
-            justify-content: center;
+          .readiness-hero,
+          .desk-grid {
+            grid-template-columns: 1fr;
           }
         }
       `}</style>
