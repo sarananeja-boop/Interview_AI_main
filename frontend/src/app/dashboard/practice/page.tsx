@@ -28,6 +28,12 @@ const TIER_MILESTONES = [
   { tier: 5, title: "Tier 5", subtitle: "Multi-Panelist" },
 ];
 
+const DRILL_LABELS: Record<string, string> = {
+  redemption: "Redemption Round",
+  extempore: "Extempore Sprint",
+  profile_defense: "Profile-Defense Grill",
+};
+
 function PracticeContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -46,10 +52,13 @@ function PracticeContent() {
       : "redemption"
   );
   const [loading, setLoading] = useState(true);
+  const [expandedAttemptId, setExpandedAttemptId] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  const loadOverview = useCallback(async (pid?: string | null) => {
-    setLoading(true);
+  const loadOverview = useCallback(async (pid?: string | null, silent: boolean = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const data = await getDrillsOverview(pid);
       setOverview(data);
@@ -57,9 +66,13 @@ function PracticeContent() {
         setSelectedProfileId(data.profile_id);
       }
     } catch {
-      setOverview(null);
+      if (!silent) {
+        setOverview(null);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -76,10 +89,10 @@ function PracticeContent() {
         setProfiles(list || []);
         const effectivePid = storedPid || list?.[0]?.id || null;
         setSelectedProfileId(effectivePid);
-        void loadOverview(effectivePid);
+        void loadOverview(effectivePid, false);
       })
       .catch(() => {
-        void loadOverview(storedPid);
+        void loadOverview(storedPid, false);
       });
   }, [initialProfileId, loadOverview, router]);
 
@@ -88,6 +101,7 @@ function PracticeContent() {
   const skill = overview?.skill_state;
   const currentTier = Number(skill?.current_tier || 1);
   const weaknesses = skill?.unresolved_weaknesses || [];
+  const recentAttempts: any[] = overview?.recent_attempts || [];
   const defenseMode = overview?.profile_defense_mode || {
     mode: "fresher_gap_acads",
     title: "Profile-Defense Pressure Drill",
@@ -117,7 +131,7 @@ function PracticeContent() {
                   const nextId = e.target.value;
                   setSelectedProfileId(nextId);
                   setActivePersonaId(nextId);
-                  void loadOverview(nextId);
+                  void loadOverview(nextId, false);
                 }}
               >
                 {profiles.map((p) => (
@@ -213,12 +227,12 @@ function PracticeContent() {
               <span className="drill-pill">3-Turn Adaptive</span>
             </div>
             <p className="drill-tab-desc">
-              Auto-calibrated to your CV: Work-Ex unit economics or Fresher / Gap-Year / Low-Acads defense.
+              Auto-rotates across your full CV: academics, internships, leadership, certifications, and Why MBA.
             </p>
           </button>
         </section>
 
-        {/* Active Drill Body */}
+        {/* Active Drill Body — silent refresh on completion keeps results mounted! */}
         {loading ? (
           <div className="drill-workspace">
             <p style={{ color: "var(--on-surface-variant)" }}>Loading your progression state...</p>
@@ -230,7 +244,7 @@ function PracticeContent() {
               weaknesses={weaknesses}
               initialInterviewId={initialInterviewId}
               initialTurn={initialTurn}
-              onCompleted={() => void loadOverview(selectedProfileId)}
+              onCompleted={() => void loadOverview(selectedProfileId, true)}
             />
           ) : (
             <div className="drill-workspace">
@@ -240,18 +254,140 @@ function PracticeContent() {
         ) : activeDrill === "extempore" ? (
           <ExtemporeDrill
             profileId={selectedProfileId}
-            onCompleted={() => void loadOverview(selectedProfileId)}
+            onCompleted={() => void loadOverview(selectedProfileId, true)}
           />
         ) : selectedProfileId ? (
           <ProfileDefenseDrill
             profileId={selectedProfileId}
             modeInfo={defenseMode}
-            onCompleted={() => void loadOverview(selectedProfileId)}
+            onCompleted={() => void loadOverview(selectedProfileId, true)}
           />
         ) : (
           <div className="drill-workspace">
             <p>Upload a resume persona first to launch your auto-tailored Profile-Defense Drill.</p>
           </div>
+        )}
+
+        {/* Recent Completed Drill Reviews (Always Accessible) */}
+        {recentAttempts.length > 0 && (
+          <section className="drill-workspace" style={{ marginTop: "1.25rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ fontSize: "1.02rem", fontWeight: 700 }}>
+                Recent Drill Reviews ({recentAttempts.length})
+              </h3>
+              <span style={{ fontSize: "0.78rem", color: "var(--outline)" }}>
+                Click any completed drill to view your answers &amp; scorecard
+              </span>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+              {recentAttempts.map((att) => {
+                const isOpen = expandedAttemptId === att.id;
+                const ev = att.evaluation || {};
+                const transcript: any[] = Array.isArray(att.transcript) ? att.transcript : [];
+                return (
+                  <div
+                    key={att.id}
+                    style={{
+                      border: "var(--border-subtle)",
+                      borderRadius: "12px",
+                      background: "var(--surface-container-low)",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setExpandedAttemptId(isOpen ? null : att.id)}
+                      style={{
+                        width: "100%",
+                        textAlign: "left",
+                        padding: "0.85rem 1rem",
+                        background: "transparent",
+                        border: "none",
+                        cursor: "pointer",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "1rem",
+                        color: "var(--on-surface)",
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", marginBottom: 4, flexWrap: "wrap" }}>
+                          <span className="drill-pill">
+                            {DRILL_LABELS[att.drill_type] || att.drill_type}
+                          </span>
+                          <span style={{ fontSize: "0.76rem", color: "var(--outline)" }}>
+                            {att.created_at ? new Date(att.created_at).toLocaleString() : ""}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: "0.86rem", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {att.prompt_text}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexShrink: 0 }}>
+                        <span style={{ fontWeight: 700, color: "var(--primary)", fontSize: "0.95rem" }}>
+                          {att.score != null ? `${Number(att.score).toFixed(1)} / 10` : "—"}
+                        </span>
+                        <span className="material-symbols-outlined" style={{ fontSize: 18, color: "var(--outline)" }}>
+                          {isOpen ? "expand_less" : "expand_more"}
+                        </span>
+                      </div>
+                    </button>
+
+                    {isOpen && (
+                      <div style={{ padding: "0 1rem 1rem", borderTop: "var(--border-subtle)", display: "flex", flexDirection: "column", gap: "0.85rem", paddingTop: "0.85rem" }}>
+                        {transcript.length > 0 && (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                            {transcript.map((turn, idx) => (
+                              <div
+                                key={idx}
+                                className={`chat-bubble ${turn.role === "interviewer" ? "chat-bubble-panel" : "chat-bubble-user"}`}
+                                style={{ fontSize: "0.86rem", padding: "0.7rem 0.9rem" }}
+                              >
+                                <div style={{ fontSize: "0.68rem", fontWeight: 700, textTransform: "uppercase", color: "var(--outline)", marginBottom: 3 }}>
+                                  {turn.role === "interviewer" ? "Panelist" : "Your Answer"}
+                                </div>
+                                {turn.content}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {(ev.summary || ev.verdict) && (
+                          <p style={{ fontSize: "0.88rem", lineHeight: 1.55 }}>
+                            <strong>Verdict:</strong> {ev.summary || ev.verdict}
+                          </p>
+                        )}
+
+                        {Array.isArray(ev.what_to_fix) && ev.what_to_fix.length > 0 && (
+                          <div style={{ fontSize: "0.84rem" }}>
+                            <strong style={{ color: "var(--error)" }}>What To Fix:</strong>
+                            <ul style={{ paddingLeft: "1.1rem", marginTop: 4, display: "flex", flexDirection: "column", gap: 3 }}>
+                              {ev.what_to_fix.map((pt: string, i: number) => (
+                                <li key={i}>{pt}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {(ev.model_defense || ev.model_answer) && (
+                          <div className="prompt-box" style={{ padding: "0.8rem 1rem" }}>
+                            <div style={{ fontSize: "0.7rem", fontWeight: 700, textTransform: "uppercase", color: "var(--primary)", marginBottom: 4 }}>
+                              9/10 Model Answer
+                            </div>
+                            <p style={{ fontSize: "0.86rem", lineHeight: 1.55 }}>
+                              {ev.model_defense || ev.model_answer}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         )}
       </main>
     </div>

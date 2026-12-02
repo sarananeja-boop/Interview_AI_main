@@ -581,10 +581,13 @@ export async function evaluateExtemporeDrill(payload: {
   return res.json();
 }
 
-export async function startProfileDefenseDrill(profileId: string) {
+export async function startProfileDefenseDrill(
+  profileId: string,
+  topicFocus: string = "auto"
+) {
   const res = await apiFetch("/api/drills/profile-defense/start", {
     method: "POST",
-    body: JSON.stringify({ profile_id: profileId }),
+    body: JSON.stringify({ profile_id: profileId, topic_focus: topicFocus }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));

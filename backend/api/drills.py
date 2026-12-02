@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import random
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -30,7 +31,7 @@ from core.question_engine import classify_profile
 from core.rate_limit import limiter
 from core.speech_analytics import analyze_turn_speech
 from db.database import get_db
-from db.tables import DrillAttempt, Profile, User
+from db.tables import AskedQuestionHistory, DrillAttempt, Profile, User
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -163,8 +164,220 @@ class ExtemporeEvalSchema(BaseModel):
     improved_outline: list[str]
 
 
+_ANGLE_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "your", "that", "this", "from", "have", "what",
+    "were", "about", "into", "their", "they", "been", "being", "which", "when",
+    "where", "while", "more", "most", "some", "such", "than", "then", "them",
+    "limited", "private", "technologies", "company", "intern", "internship",
+    "role", "work", "experience", "profile", "panel", "question", "candidate",
+    "explain", "describe", "specific", "measurable", "impact", "business",
+    "student", "college", "india", "year", "months", "current", "currently",
+})
+
+
+def _extract_angle_tokens(text: str) -> set[str]:
+    words = re.findall(r"[a-zA-Z0-9]{3,}", (text or "").lower())
+    return {w for w in words if w not in _ANGLE_STOPWORDS}
+
+
+def build_profile_defense_angles(
+    parsed_profile: dict,
+    pressure_points: list[str] | None = None,
+) -> list[dict[str, str]]:
+    """
+    Build a diverse menu of distinct, realistic profile-defense angles spanning the
+    candidate's ENTIRE resume so drills never fixate on a single company/internship.
+    """
+    parsed = parsed_profile or {}
+    angles: list[dict[str, str]] = []
+
+    # 1. Academics & Core Graduation Fundamentals
+    education = [e for e in (parsed.get("education") or []) if isinstance(e, dict)]
+    if education:
+        top_edu = education[0]
+        deg = str(top_edu.get("degree") or "undergraduate degree").strip()
+        field = str(top_edu.get("field") or "").strip()
+        inst = str(top_edu.get("institution") or "").strip()
+        score = str(top_edu.get("score") or "").strip()
+        edu_desc = f"{deg} {field}".strip()
+        angles.append({
+            "category": "academics",
+            "label": "Academics & Core Subjects",
+            "anchor": edu_desc,
+            "instruction": (
+                f"Test conceptual depth and academic rigor from the candidate's degree ({edu_desc}"
+                f"{f' at {inst}' if inst else ''}{f', score {score}' if score else ''}). "
+                "Ask a sharp applied conceptual question or probe how they bridge classroom theory with real business decisions."
+            ),
+        })
+
+    # 2. Each individual work-ex / internship as a SEPARATE angle (not just index 0)
+    seen_companies: set[str] = set()
+    all_roles = [
+        *(parsed.get("work_experience") or []),
+        *(parsed.get("internships") or []),
+    ]
+    for r in all_roles:
+        if not isinstance(r, dict):
+            continue
+        company = str(r.get("company") or "").strip()
+        role = str(r.get("role") or "Role").strip()
+        dur = str(r.get("duration") or "").strip()
+        key = company.lower() or role.lower()
+        if not key or key in seen_companies:
+            continue
+        seen_companies.add(key)
+        angles.append({
+            "category": "experience",
+            "label": f"Experience: {company or role}",
+            "anchor": f"{role} at {company} ({dur})".strip(),
+            "instruction": (
+                f"Focus strictly on the candidate's stint as {role} at {company} ({dur}). "
+                "Probe the company's business model, a concrete decision or deliverable they owned, and measurable business value."
+            ),
+        })
+
+    # 3. Leadership & Extracurriculars
+    for idx, ex in enumerate(parsed.get("extracurriculars") or []):
+        text = " — ".join(str(v) for v in ex.values() if v) if isinstance(ex, dict) else str(ex).strip()
+        if not text:
+            continue
+        angles.append({
+            "category": "leadership",
+            "label": f"Leadership & POR #{idx + 1}",
+            "anchor": text[:140],
+            "instruction": (
+                f"Grill the candidate on their leadership / position of responsibility: \"{text[:200]}\". "
+                "Press on stakeholder conflict, tough trade-offs, budget/team ownership, and measurable outcomes."
+            ),
+        })
+
+    # 4. Certifications, Skills & Applied Knowledge
+    certs = [str(c).strip() for c in (parsed.get("certifications") or []) if str(c).strip()]
+    if certs:
+        angles.append({
+            "category": "achievements",
+            "label": "Certifications & Applied Skills",
+            "anchor": ", ".join(certs[:4]),
+            "instruction": (
+                f"Test genuine practical mastery of their listed certifications ({', '.join(certs[:4])}) "
+                "and technical skills. Ask how they would apply a specific framework or concept from those credentials to a real business scenario."
+            ),
+        })
+
+    # 5. Achievements, Competitions & Projects
+    for idx, ach in enumerate((parsed.get("achievements") or [])[:4]):
+        text = " — ".join(str(v) for v in ach.values() if v) if isinstance(ach, dict) else str(ach).strip()
+        if not text:
+            continue
+        angles.append({
+            "category": "achievements",
+            "label": f"Achievement / Competition #{idx + 1}",
+            "anchor": text[:140],
+            "instruction": (
+                f"Probe this specific resume achievement/project: \"{text[:200]}\". "
+                "Ask for their exact individual contribution, methodology, assumptions, and what they would do differently in hindsight."
+            ),
+        })
+
+    for idx, proj in enumerate((parsed.get("projects") or [])[:3]):
+        text = " — ".join(str(v) for v in proj.values() if v) if isinstance(proj, dict) else str(proj).strip()
+        if not text:
+            continue
+        angles.append({
+            "category": "achievements",
+            "label": f"Project Deep-Dive #{idx + 1}",
+            "anchor": text[:140],
+            "instruction": (
+                f"Deep-dive on their project: \"{text[:200]}\". "
+                "Challenge their methodology, data quality, and commercial applicability."
+            ),
+        })
+
+    # 6. Why MBA Now & Career Trajectory
+    goals = str(parsed.get("career_goals") or "").strip()
+    angles.append({
+        "category": "mba_motivation",
+        "label": "Why MBA Now & Career Roadmap",
+        "anchor": goals or "MBA motivation, peer value-add, and post-MBA career clarity",
+        "instruction": (
+            "Challenge the candidate on 'Why MBA right now?' vs. alternative paths (gaining full-time experience, "
+            "CFA/FRM, or direct industry roles). Press on what concrete perspective they bring to an IIM classroom "
+            f"and their post-MBA plan{f' ({goals[:120]})' if goals else ''}."
+        ),
+    })
+
+    # 7. Sanitized pressure points (as supplementary pool if not duplicating)
+    for pp in sanitize_stale_future_claims(pressure_points or [])[:6]:
+        low = pp.lower()
+        cat = "academics"
+        if any(k in low for k in ("mba", "cfa", "career", "goal")):
+            cat = "mba_motivation"
+        elif any(k in low for k in ("tedx", "head", "club", "sponsor", "team", "lead", "conoscienza")):
+            cat = "leadership"
+        elif any(k in low for k in ("nism", "competition", "case", "award", "project", "dcf", "certification")):
+            cat = "achievements"
+        elif any(k in low for k in ("intern", "company", "limited", "work", "stint")):
+            cat = "experience"
+        angles.append({
+            "category": cat,
+            "label": "Resume Pressure Point",
+            "anchor": pp[:140],
+            "instruction": f"Build a sharp, conversational panel opening inspired by this resume angle: \"{pp}\".",
+        })
+
+    return angles
+
+
+def select_fresh_defense_angle(
+    angles: list[dict[str, str]],
+    recent_prompts: list[str],
+    topic_focus: str = "auto",
+) -> tuple[dict[str, str], list[str]]:
+    """
+    Pick an angle from the LEAST-recently-drilled topics so consecutive drills
+    rotate across the full resume instead of obsessing over one company/internship.
+    """
+    pool = angles
+    if topic_focus and topic_focus != "auto":
+        filtered = [a for a in angles if a.get("category") == topic_focus]
+        if filtered:
+            pool = filtered
+
+    if not pool:
+        fallback = {
+            "category": "mba_motivation",
+            "label": "Why MBA Now & Career Roadmap",
+            "anchor": "MBA motivation and profile readiness",
+            "instruction": "Ask a sharp, realistic IIM panel question on why they want an MBA now and how they add value to the cohort.",
+        }
+        return fallback, []
+
+    recent_token_sets = [_extract_angle_tokens(p) for p in recent_prompts if p]
+    scored: list[tuple[float, dict[str, str]]] = []
+    for angle in pool:
+        tokens = _extract_angle_tokens(f"{angle.get('label', '')} {angle.get('anchor', '')}")
+        penalty = 0.0
+        for idx, r_tokens in enumerate(recent_token_sets):
+            overlap = tokens & r_tokens
+            if overlap:
+                # Heavy recency weight on the most recent 3 drills/questions
+                weight = 4.0 if idx < 3 else 1.5
+                penalty += weight * len(overlap)
+        scored.append((penalty, angle))
+
+    min_penalty = min(s[0] for s in scored)
+    fresh_candidates = [a for p, a in scored if p <= min_penalty + 0.5]
+    chosen = random.choice(fresh_candidates)
+
+    # Identify recently grilled entity phrases to explicitly warn the LLM against repeating
+    avoid_snippets = [p.strip()[:140] for p in recent_prompts[:5] if p and p.strip()]
+    return chosen, avoid_snippets
+
+
 class ProfileDefenseStartRequest(BaseModel):
     profile_id: str = Field(..., min_length=1, max_length=64)
+    topic_focus: str = Field(default="auto", max_length=32)  # auto | academics | experience | leadership | achievements | mba_motivation
 
 
 class ProfileDefenseTurn(BaseModel):
@@ -233,6 +446,9 @@ async def get_drills_overview(
             "drill_type": a.drill_type,
             "prompt_text": a.prompt_text,
             "score": a.score,
+            "transcript": a.transcript or [],
+            "evaluation": a.evaluation or {},
+            "speech_metrics": a.speech_metrics or {},
             "created_at": str(a.created_at),
         }
         for a in attempts_res.scalars().all()
@@ -473,24 +689,67 @@ async def start_profile_defense_drill(
     today_str = datetime.now().strftime("%B %d, %Y")
     clean_pressure_points = sanitize_stale_future_claims(profile.pressure_points or [])
 
+    # Pull recent Profile-Defense drill prompts AND recent live interview questions to guarantee topic rotation
+    recent_drills_res = await db.execute(
+        select(DrillAttempt.prompt_text)
+        .where(
+            DrillAttempt.user_id == user.id,
+            DrillAttempt.profile_id == profile.id,
+            DrillAttempt.drill_type == "profile_defense",
+        )
+        .order_by(DrillAttempt.created_at.desc())
+        .limit(8)
+    )
+    recent_interview_res = await db.execute(
+        select(AskedQuestionHistory.question_summary)
+        .where(AskedQuestionHistory.profile_id == profile.id)
+        .order_by(AskedQuestionHistory.asked_at.desc())
+        .limit(10)
+    )
+    recent_prompts = [
+        *[str(r) for r in recent_drills_res.scalars().all() if r],
+        *[str(r) for r in recent_interview_res.scalars().all() if r],
+    ]
+
+    angles = build_profile_defense_angles(parsed, clean_pressure_points)
+    chosen_angle, avoid_snippets = select_fresh_defense_angle(
+        angles=angles,
+        recent_prompts=recent_prompts,
+        topic_focus=req.topic_focus,
+    )
+
+    avoid_block = ""
+    if avoid_snippets and req.topic_focus == "auto":
+        avoid_lines = "\n".join(f"- {s}" for s in avoid_snippets)
+        avoid_block = (
+            "\nRECENTLY GRILLED TOPICS / QUESTIONS (STRICTLY AVOID REPEATING THESE OR FIXATING ON THE SAME COMPANY AGAIN):\n"
+            f"{avoid_lines}\n"
+        )
+
     opening = await llm.generate(
         system_prompt=(
             f"You are a senior IIM interview panelist running a focused 3-turn Profile-Defense Pressure Drill. "
             f"Today's date is {today_str}. Any experience or internship dated on or before {today_str} is ALREADY "
             f"COMPLETED or ONGOING — NEVER claim it is in the future or scheduled. "
-            "Ask ONE sharp, conversational question (2–3 sentences max). Never output speaker labels."
+            "NEVER ask absurd gotcha questions (e.g., never criticize a college student for doing a 2-month internship "
+            "during college — internships during undergrad are normal and positive; instead probe substance, depth, "
+            "decisions, or other parts of their profile). "
+            "Strictly follow the ASSIGNED FOCUS ANGLE below. Ask ONE sharp, realistic, conversational IIM panel question "
+            "(2–3 sentences max). Never output speaker labels."
         ),
         user_message=f"""TODAY'S DATE: {today_str}
 
 CANDIDATE PROFILE:
-{json.dumps(parsed, default=str)[:2500]}
+{json.dumps(parsed, default=str)[:2800]}
 
-PRESSURE POINTS:
-{json.dumps(clean_pressure_points)}
-
-DIRECTIVE:
+ASSIGNED FOCUS ANGLE FOR THIS DRILL (MANDATORY — BASE YOUR OPENING QUESTION ON THIS):
+- Category: {chosen_angle['label']}
+- Target Anchor: {chosen_angle['anchor']}
+- Directive: {chosen_angle['instruction']}
+{avoid_block}
+GENERAL CONTEXT:
 {focus_instruction}""",
-        temperature=0.7,
+        temperature=0.75,
     )
 
     return {
@@ -498,6 +757,8 @@ DIRECTIVE:
         "title": mode_info["title"],
         "subtitle": mode_info["subtitle"],
         "badges": mode_info["badges"],
+        "selected_topic_label": chosen_angle["label"],
+        "selected_topic_category": chosen_angle["category"],
         "opening_question": str(opening).strip(),
         "max_turns": 3,
     }

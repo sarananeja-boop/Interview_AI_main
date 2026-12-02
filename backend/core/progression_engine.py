@@ -440,7 +440,9 @@ def build_tier_prompt_block(cross_session_ctx: dict[str, Any] | None) -> str:
 
     recent = cross_session_ctx.get("recent_question_summaries") or []
     if recent:
-        lines.append("- PREVIOUSLY ASKED ANGLES IN PAST SESSIONS (DO NOT REPEAT THESE):")
+        lines.append(
+            "- PREVIOUSLY ASKED ANGLES IN PAST SESSIONS (DO NOT REPEAT THESE — actively rotate to DIFFERENT companies/internships, academics, certifications, leadership roles, or achievements that were NOT grilled below):"
+        )
         for s in recent[:10]:
             lines.append(f"  * {s[:130]}")
 

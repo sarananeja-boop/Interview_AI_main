@@ -17,3 +17,11 @@
 - **Rule**:
   1. Inject live `CURRENT DATE` centrally inside `LLMProvider` (`_with_temporal_context`) so **every** LLM call across the platform is temporally grounded, and sanitize persisted `pressure_points`/`weaknesses` against false-future hallucinations.
   2. Every spoken interview or drill surface on Articuly MUST ship with microphone voice input backed by `/api/stt/stream` (Deepgram Nova-2 with filler words + automatic browser SpeechRecognition fallback) alongside typing.
+
+## Never Unmount Child Result State on Parent Refresh & Rotate Resume Focus Angles
+- **Symptom**:
+  1. Calling `onCompleted={() => loadOverview(pid)}` in `practice/page.tsx` set `loading = true`, which conditionally unmounted `<ProfileDefenseDrill />` / `<RedemptionDrill />` / `<ExtemporeDrill />` right after completion, wiping out the user's answers and scorecard immediately.
+  2. Dumping full resume JSON without topic rotation (and omitting `achievements`, `extracurriculars`, `certifications`, `projects` from `_build_profile_section`) caused LLM primacy bias to obsess over `internships[0]` / `pressure_points[0]` on every single interview and drill.
+- **Rule**:
+  1. Background parent refreshes triggered by child completion callbacks must run silently (`silent: true`) without toggling a loading gate that unmounts the active child workspace, and completed attempts must also be reviewable from a persistent history list.
+  2. Expose the full resume (education, all roles/internships, certifications, leadership/extracurriculars, achievements, projects) in prompts and deterministically rotate drill focus angles against recent `DrillAttempt` + `AskedQuestionHistory` prompts so no single company/internship can dominate repeated runs.

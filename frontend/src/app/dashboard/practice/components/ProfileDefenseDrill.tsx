@@ -17,21 +17,34 @@ interface ProfileDefenseDrillProps {
   onCompleted: () => void;
 }
 
+const TOPIC_FOCUS_OPTIONS = [
+  { id: "auto", label: "Auto-Rotate (Fresh Topic)" },
+  { id: "academics", label: "Academics" },
+  { id: "experience", label: "Internships / Work-Ex" },
+  { id: "leadership", label: "Leadership & PORs" },
+  { id: "achievements", label: "Certs & Achievements" },
+  { id: "mba_motivation", label: "Why MBA & Goals" },
+] as const;
+
 export default function ProfileDefenseDrill({
   profileId,
   modeInfo,
   onCompleted,
 }: ProfileDefenseDrillProps) {
   const [focusMode, setFocusMode] = useState(modeInfo.mode);
+  const [topicFocus, setTopicFocus] = useState<string>("auto");
+  const [selectedTopicLabel, setSelectedTopicLabel] = useState<string>("");
   const [history, setHistory] = useState<{ role: string; content: string }[]>([]);
   const [answer, setAnswer] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [scorecard, setScorecard] = useState<any | null>(null);
+  const [lastSpeechMetrics, setLastSpeechMetrics] = useState<any | null>(null);
   const [turnNumber, setTurnNumber] = useState(0);
   const [autoSpeak, setAutoSpeak] = useState(true);
 
   const startedAtRef = useRef<number | null>(null);
+  const scorecardRef = useRef<HTMLDivElement | null>(null);
 
   const handleFinalTranscript = useCallback((chunk: string) => {
     if (!startedAtRef.current) {
@@ -55,18 +68,20 @@ export default function ProfileDefenseDrill({
     onFinalTranscript: handleFinalTranscript,
   });
 
-  const handleStart = async () => {
+  const handleStart = async (overrideTopic?: string) => {
     stopListening();
     stopSpeaking();
     setLoading(true);
     setError("");
     setScorecard(null);
+    setLastSpeechMetrics(null);
     setAnswer("");
     setTurnNumber(0);
     startedAtRef.current = null;
     try {
-      const data = await startProfileDefenseDrill(profileId);
+      const data = await startProfileDefenseDrill(profileId, overrideTopic ?? topicFocus);
       setFocusMode(data.focus_mode);
+      setSelectedTopicLabel(data.selected_topic_label || "");
       setHistory([{ role: "interviewer", content: data.opening_question }]);
       if (autoSpeak && data.opening_question) {
         void speakPrompt(data.opening_question);
@@ -104,9 +119,24 @@ export default function ProfileDefenseDrill({
         duration_seconds: durationSec,
       });
       setTurnNumber(res.turn_number || turnNumber + 1);
+      if (res.speech_metrics) {
+        setLastSpeechMetrics(res.speech_metrics);
+      }
       if (res.completed) {
-        setScorecard(res.scorecard);
+        setScorecard(res.scorecard || {
+          overall_score: 0,
+          ownership_score: 0,
+          depth_score: 0,
+          composure_score: 0,
+          summary: "Drill completed. Review your transcript above.",
+          what_worked: [],
+          what_to_fix: [],
+          model_defense: "",
+        });
         onCompleted();
+        setTimeout(() => {
+          scorecardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 120);
       } else if (res.followup_question) {
         setHistory((prev) => [
           ...prev,
@@ -137,9 +167,15 @@ export default function ProfileDefenseDrill({
           </p>
         </div>
         <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", alignItems: "center" }}>
-          {modeInfo.badges.map((b) => (
-            <span key={b} className="drill-pill">{b}</span>
-          ))}
+          {selectedTopicLabel ? (
+            <span className="drill-pill" style={{ background: "rgba(181, 211, 200, 0.25)", color: "var(--primary)" }}>
+              Focus: {selectedTopicLabel}
+            </span>
+          ) : (
+            modeInfo.badges.map((b) => (
+              <span key={b} className="drill-pill">{b}</span>
+            ))
+          )}
           <button
             type="button"
             className="btn btn-secondary"
@@ -158,14 +194,33 @@ export default function ProfileDefenseDrill({
         </div>
       </div>
 
+      {/* Topic Focus Selector so user is never stuck on one resume item */}
+      <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
+        <span style={{ fontSize: "0.76rem", fontWeight: 600, color: "var(--outline)", marginRight: 4 }}>
+          Grill Angle:
+        </span>
+        {TOPIC_FOCUS_OPTIONS.map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            className={`btn ${topicFocus === opt.id ? "btn-primary" : "btn-secondary"}`}
+            style={{ padding: "0.32rem 0.72rem", fontSize: "0.76rem" }}
+            disabled={loading}
+            onClick={() => setTopicFocus(opt.id)}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+
       {history.length === 0 ? (
         <div>
           <p style={{ fontSize: "0.88rem", color: "var(--on-surface-variant)", marginBottom: "1rem", lineHeight: 1.55 }}>
-            3 sharp back-to-back panel turns tailored automatically to your uploaded CV. Speak
-            into your microphone or type — tests calm ownership (Acknowledge → Action → Proof),
-            business-metric depth, and anti-bluff composure.
+            3 sharp back-to-back panel turns that automatically rotate across your full CV (academics,
+            internships, leadership, certifications, achievements, and Why MBA) without repeating
+            recently grilled topics. Speak into your mic or type.
           </p>
-          <button className="btn btn-primary" onClick={handleStart} disabled={loading}>
+          <button className="btn btn-primary" onClick={() => void handleStart()} disabled={loading}>
             {loading ? "Preparing Panelist..." : "Start 3-Turn Profile Defense"}
           </button>
         </div>
@@ -254,10 +309,21 @@ export default function ProfileDefenseDrill({
                   disabled={!displayAnswer.trim() || loading}
                 >
                   {loading
-                    ? "Panelist Reviewing..."
+                    ? turnNumber >= 2
+                      ? "Generating Scorecard..."
+                      : "Panelist Reviewing..."
                     : turnNumber >= 2
                       ? "Submit Final Turn & Get Scorecard"
                       : "Submit Answer"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleStart()}
+                  disabled={loading}
+                  style={{ fontSize: "0.82rem" }}
+                >
+                  Skip &amp; Rotate Topic
                 </button>
                 {displayAnswer.trim() && !loading && (
                   <button
@@ -278,23 +344,44 @@ export default function ProfileDefenseDrill({
           )}
 
           {scorecard && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "1rem", paddingTop: "0.75rem", borderTop: "var(--border-subtle)" }}>
+            <div
+              ref={scorecardRef}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "1rem",
+                paddingTop: "1rem",
+                borderTop: "var(--border-subtle)",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                <h4 style={{ fontSize: "1.05rem", fontWeight: 700, color: "var(--primary)" }}>
+                  3-Turn Profile Defense Scorecard &amp; Review
+                </h4>
+                {lastSpeechMetrics && (
+                  <span style={{ fontSize: "0.8rem", color: "var(--on-surface-variant)" }}>
+                    Fillers: {lastSpeechMetrics.filler_count ?? 0}
+                    {lastSpeechMetrics.wpm ? ` · Pace: ${lastSpeechMetrics.wpm} WPM` : ""}
+                  </span>
+                )}
+              </div>
+
               <div className="score-grid">
                 <div className="score-tile">
                   <div className="score-tile-label">Overall</div>
-                  <div className="score-tile-val">{Number(scorecard.overall_score).toFixed(1)} / 10</div>
+                  <div className="score-tile-val">{Number(scorecard.overall_score ?? 0).toFixed(1)} / 10</div>
                 </div>
                 <div className="score-tile">
                   <div className="score-tile-label">Ownership</div>
-                  <div className="score-tile-val">{Number(scorecard.ownership_score).toFixed(1)}</div>
+                  <div className="score-tile-val">{Number(scorecard.ownership_score ?? 0).toFixed(1)}</div>
                 </div>
                 <div className="score-tile">
                   <div className="score-tile-label">Depth</div>
-                  <div className="score-tile-val">{Number(scorecard.depth_score).toFixed(1)}</div>
+                  <div className="score-tile-val">{Number(scorecard.depth_score ?? 0).toFixed(1)}</div>
                 </div>
                 <div className="score-tile">
                   <div className="score-tile-label">Composure</div>
-                  <div className="score-tile-val">{Number(scorecard.composure_score).toFixed(1)}</div>
+                  <div className="score-tile-val">{Number(scorecard.composure_score ?? 0).toFixed(1)}</div>
                 </div>
               </div>
 
@@ -313,7 +400,37 @@ export default function ProfileDefenseDrill({
                 </div>
               )}
 
-              <p style={{ fontSize: "0.92rem", lineHeight: 1.6 }}>{scorecard.summary}</p>
+              <p style={{ fontSize: "0.92rem", lineHeight: 1.6 }}>
+                <strong>Panel Verdict:</strong> {scorecard.summary}
+              </p>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "0.85rem" }}>
+                {Array.isArray(scorecard.what_worked) && scorecard.what_worked.length > 0 && (
+                  <div className="prompt-box" style={{ borderLeftColor: "#16a34a" }}>
+                    <div style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", color: "#16a34a", marginBottom: 6 }}>
+                      What Worked
+                    </div>
+                    <ul style={{ paddingLeft: "1.1rem", display: "flex", flexDirection: "column", gap: 4, fontSize: "0.86rem", lineHeight: 1.5 }}>
+                      {scorecard.what_worked.map((pt: string, i: number) => (
+                        <li key={i}>{pt}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {Array.isArray(scorecard.what_to_fix) && scorecard.what_to_fix.length > 0 && (
+                  <div className="prompt-box" style={{ borderLeftColor: "var(--error)" }}>
+                    <div style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", color: "var(--error)", marginBottom: 6 }}>
+                      What To Fix Next Time
+                    </div>
+                    <ul style={{ paddingLeft: "1.1rem", display: "flex", flexDirection: "column", gap: 4, fontSize: "0.86rem", lineHeight: 1.5 }}>
+                      {scorecard.what_to_fix.map((pt: string, i: number) => (
+                        <li key={i}>{pt}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
 
               {scorecard.model_defense && (
                 <div className="prompt-box">
@@ -324,8 +441,8 @@ export default function ProfileDefenseDrill({
                 </div>
               )}
 
-              <button className="btn btn-secondary" onClick={handleStart} style={{ alignSelf: "flex-start" }}>
-                Run Another 3-Turn Grill
+              <button className="btn btn-primary" onClick={() => void handleStart()} style={{ alignSelf: "flex-start" }}>
+                Run Another 3-Turn Grill (New Topic)
               </button>
             </div>
           )}

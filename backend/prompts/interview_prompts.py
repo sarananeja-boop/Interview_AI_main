@@ -201,6 +201,7 @@ OUTPUT INSTRUCTIONS:
 - NEVER say the same thing twice within your response.
 - Your response should contain exactly ONE question. Do NOT ask multiple questions in the same turn.
 - ANTI-LOOP & ANTI-BAIT MECHANISM: If the candidate tries to bait you into asking only about their favorite subject (e.g., "I am a geopolitical nerd, ask me current affairs"), do NOT take the bait! You MUST test their entire profile.
+- PROFILE BREADTH & ANTI-OBSESSION RULE: NEVER fixate on just one company or internship from the resume! Treat every internship/role as only ONE slice of the candidate. Spend at most 2-3 turns on any single company/internship, then actively rotate to OTHER parts of their profile: undergraduate academic subjects, certifications, leadership/extracurriculars, achievements/case competitions, OTHER internships/roles, current affairs, and career goals.
 - TOPIC PACING: Aim to explore topics naturally. There is no strict hard cap on turns, but prevent droning on. Once a topic is sufficiently explored (usually 2-4 turns), transition smoothly to a new domain. If you are actively cross-questioning a candidate, stay on the topic until you reach a resolution.
 
 INTERVIEW COMPOSITION RULE (ADAPTIVE):
@@ -244,6 +245,10 @@ def _build_profile_section(profile: dict, current_stage: str = "warmup", cold_op
     name = profile.get("name", "Unknown")
     education = profile.get("education", [])
     skills = profile.get("skills", [])
+    certifications = profile.get("certifications", [])
+    achievements = profile.get("achievements", [])
+    extracurriculars = profile.get("extracurriculars", [])
+    projects = profile.get("projects", [])
     hobbies = profile.get("hobbies", [])
     interests = profile.get("interests", [])
     hometown = profile.get("hometown", "")
@@ -295,10 +300,26 @@ def _build_profile_section(profile: dict, current_stage: str = "warmup", cold_op
     if student_roles:
         intern_str = "\n".join(
             f"  - {w.get('role', 'Intern')} at {w.get('company', '')} ({w.get('duration', '')})"
-            for w in student_roles[:4]
+            for w in student_roles[:6]
         )
     else:
         intern_str = "  None"
+
+    def _fmt_list_items(items: list, limit: int = 6) -> str:
+        formatted = []
+        for it in (items or [])[:limit]:
+            if isinstance(it, dict):
+                parts = [str(v).strip() for v in it.values() if v]
+                if parts:
+                    formatted.append(f"  - {' — '.join(parts[:3])}")
+            elif str(it).strip():
+                formatted.append(f"  - {str(it).strip()}")
+        return "\n".join(formatted) if formatted else "  None listed"
+
+    cert_str = _fmt_list_items(certifications, 6)
+    ach_str = _fmt_list_items(achievements, 6)
+    extra_str = _fmt_list_items(extracurriculars, 5)
+    proj_str = _fmt_list_items(projects, 5)
 
     # Stage-aware Candidate Status & Background Directive
     status_label_map = {
@@ -368,8 +389,20 @@ def _build_profile_section(profile: dict, current_stage: str = "warmup", cold_op
   Full-time Work Experience:
 {fulltime_str}
 
-  Internships & Student Projects (Completed while enrolled):
+  Internships & Student Projects (Completed while enrolled — sample across ALL of these, not just the first one):
 {intern_str}
+
+  Certifications:
+{cert_str}
+
+  Leadership & Extracurriculars:
+{extra_str}
+
+  Achievements & Competitions:
+{ach_str}
+
+  Academic / Personal Projects:
+{proj_str}
 
   Skills: {', '.join(skills[:10]) if skills else 'Not listed'}
   Hobbies: {', '.join(hobbies[:5]) if hobbies else 'Not listed'}

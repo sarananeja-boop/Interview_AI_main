@@ -194,3 +194,48 @@ def test_temporal_grounding_and_stale_future_sanitizer():
     assert len(cleaned) == 2
     assert "future role in business analytics" in cleaned[0]
     assert "March 2028" in cleaned[1]
+
+
+def test_profile_defense_topic_rotation_and_full_profile_prompt_exposure():
+    from api.drills import build_profile_defense_angles, select_fresh_defense_angle
+    from prompts.interview_prompts import _build_profile_section
+
+    profile = {
+        "name": "Test Candidate",
+        "education": [{"degree": "BBA", "field": "Finance", "institution": "NMIMS", "year": "2024-2027", "score": "8.9"}],
+        "internships": [
+            {"role": "Corporate Finance Intern", "company": "Supple Tek Limited", "duration": "Mar 2026 - May 2026"},
+            {"role": "Market Analyst Intern", "company": "itmtb Technologies", "duration": "Dec 2024 - Feb 2025"},
+            {"role": "Research Intern", "company": "Page21", "duration": "May 2023 - Jul 2023"},
+        ],
+        "certifications": ["NISM XV Research Analyst", "NISM VIII Equity Derivatives"],
+        "extracurriculars": ["Finance Dept. Head, Conoscienza 2025", "TEDx Finance Core Member"],
+        "achievements": ["1st / 800 at IIT Kanpur Case Competition", "Finlatics Equity Portfolio +8.43%"],
+        "skills": ["Financial Modeling", "Equity Research"],
+    }
+
+    angles = build_profile_defense_angles(profile, pressure_points=[
+        "Tell us about measurable outcomes at Supple Tek Limited.",
+        "How did you apply NISM VIII derivatives knowledge?",
+    ])
+    categories = {a["category"] for a in angles}
+    assert {"academics", "experience", "leadership", "achievements", "mba_motivation"} <= categories
+
+    # If Supple Tek was just grilled, auto-rotate must NOT select Supple Tek again
+    recent = ["You are in BBA and highlighted a two-month stint at Supple Tek Limited..."]
+    for _ in range(15):
+        chosen, avoid = select_fresh_defense_angle(angles, recent_prompts=recent, topic_focus="auto")
+        assert "supple tek" not in f"{chosen['label']} {chosen['anchor']}".lower()
+        assert len(avoid) == 1
+
+    # Explicit topic focus must honor the requested category
+    chosen_lead, _ = select_fresh_defense_angle(angles, recent_prompts=recent, topic_focus="leadership")
+    assert chosen_lead["category"] == "leadership"
+
+    # Live interview profile section must expose certifications, leadership, and achievements
+    section = _build_profile_section(profile, current_stage="core")
+    assert "NISM XV Research Analyst" in section
+    assert "Conoscienza 2025" in section
+    assert "IIT Kanpur Case Competition" in section
+    assert "itmtb Technologies" in section
+    assert "Page21" in section
